@@ -34,9 +34,12 @@ for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}
   assert.match(set, /v\.say\(LOOK_GREETINGS\[l\]\)/);
   // Each talks its own way, in the full prompt and in Lite mode, and the prompt names every look.
   assert.deepEqual(Object.keys(obj(side, 'LOOK_STYLE')), looks.map((m) => m[1]), 'a talking style for every look');
-  assert.match(side, /Personality: \$\{LOOK_STYLE\[config\.look\] \?\? LOOK_STYLE\.classic\}/);
-  assert.match(side, /style: LOOK_STYLE\[config\.look\]/);
-  assert.match(side, /your name and your voice: \$\{LOOKS\.slice\(0, -1\)/);
+  // Griffin is the only character, whatever look ID is saved.
+  assert.match(side, /Personality: \$\{LOOK_STYLE\.classic\}/);
+  assert.match(side, /style: LOOK_STYLE\.classic/);
+  assert.match(side, /const NAME = 'Griffin';/);
+  assert.match(side, /const nameOfLook = \(\) => NAME;/);
+  assert.match(src('../../../roamies/10-dither.js'), /const pickLook = \(\) => 'classic';/);
 }
 
 // The characters draw at every size without throwing, inside their area, and the sprites are well formed.

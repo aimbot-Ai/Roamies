@@ -51,7 +51,9 @@
       // points with a lit heart, and a HUD reticle at cursor size) or a character from roamies/people.js
       // ('anime', 'sarah', 'adrian', 'rita', 'ultren', 'glayos'). Moves, sizes and everything else are shared.
       const drawn = (l) => (l === 'jarvis' ? Roamie.jarvis : Roamie.people?.[l]);
-      const pickLook = (l) => (drawn(l) ? l : 'classic');
+      // Griffin is the only character: every look ID, old or new, draws as him. His final art isn't in yet, so the
+      // classic drawing stands in.
+      const pickLook = () => 'classic';
       let look = pickLook(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null);
       const jst = { spin: 0, dt: 0.016 };
       // Each hand springs to its pose in the body's own space (o: its offset from the body), so it moves with the body
