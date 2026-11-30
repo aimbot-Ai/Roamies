@@ -156,6 +156,7 @@ fn to_app_window(app: &AppHandle, source: &str, msg: &Value) {
 
 fn window_to_sidecar(app: &AppHandle, source: &str, mut msg: Value) {
     if let Some(message) = msg.as_object_mut() {
+        if message.get("type").and_then(Value::as_str) == Some("attachment_selected") { return; }
         message.insert("source".into(), json!(source));
         to_sidecar(app, &msg);
     }
@@ -1278,6 +1279,9 @@ fn spawn_overlay_host(app: &AppHandle) -> tauri::Result<bool> {
                             window_to_sidecar(&app2, "gtk-overlay", msg.clone());
                         }
                     }
+                    Ok(v) if v.get("type").and_then(Value::as_str) == Some("attachment_selection") => {
+                        to_sidecar(&app2, &json!({ "type": "attachment_selected", "source": "gtk-overlay", "paths": v["paths"] }));
+                    }
                     Ok(_) => {}
                     Err(_) => eprintln!("[overlay] {line}"),
                 }
@@ -2165,6 +2169,12 @@ fn main() {
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                let paths: Vec<_> = paths.iter().take(5).map(|path| path.to_str().unwrap_or("")).collect();
+                to_sidecar(window.app_handle(), &json!({ "type": "attachment_selected", "source": window.label(), "paths": paths }));
+            }
+        })
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),

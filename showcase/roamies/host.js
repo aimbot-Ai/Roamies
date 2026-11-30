@@ -100,7 +100,11 @@
   document.addEventListener('DOMContentLoaded', () => document.body.appendChild(field));
   if (document.body) document.body.appendChild(field);
 
-  let ask = null;
+  let ask = null, attached = [];
+  if (window.griffinApp) window.addEventListener('griffin-app-message', ({ detail }) => {
+    if (detail.type !== 'attachment_pick_result' || detail.status !== 'ok') return;
+    attached = detail.files;
+  });
   const bar = Roamie.askBar;
   const focusField = () => { typing(true); setTimeout(() => (ask?.bar ? bar.focus() : field.focus()), 30); ask?.h.focus(true); };
   // Enter sends and Esc closes, in the bubble's hidden input and in the field (where Shift+Enter adds a line).
@@ -117,7 +121,14 @@
     field.blur(); field.value = '';
     typing(false);
     h.close();
-    if (id) send({ type: 'answer', id, text });
+    if (id && ask0.bar && text != null && attached.length) {
+      const attachmentIds = attached.map(({ attachmentId }) => attachmentId);
+      attached = [];
+      send({ type: 'answer', id, text, requestId: crypto.randomUUID(), attachmentIds });
+    } else if (id) {
+      if (ask0.bar) attached = [];
+      send({ type: 'answer', id, text });
+    }
     // A typed request: the capsule comes out now, not when the brain gets round to starting the turn.
     if (id && text && ask0?.bar && notchOn()) N().begin();
   };

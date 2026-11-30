@@ -28,7 +28,18 @@
     }
     window.dispatchEvent(new CustomEvent('griffin-app-message', { detail: message }));
   };
-  window.griffinApp = { send };
+  window.griffinApp = {
+    send,
+    async pickAttachments(requestId = crypto.randomUUID()) {
+      await send({ type: 'attachment_pick', requestId });
+      if (window.ROAMIE_LINUX === 'wayland' && !window.__TAURI__?.event) await invoke('attachment_pick', {});
+      return requestId;
+    },
+    submit(text, attachmentIds = [], requestId = crypto.randomUUID()) {
+      send({ type: 'turn_submit', text, attachmentIds, requestId });
+      return requestId;
+    },
+  };
   subscribe();
   setInterval(subscribe, 15_000);
 })();

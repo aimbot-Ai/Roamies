@@ -56,6 +56,8 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
+import { createAttachments } from './attachments.mjs';
+import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents } from './app-events.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
 import { QWEN_PROVIDER, QWEN_MODEL_ID, activeModelProvider, registerQwen, resolveQwen } from './qwen.mjs';
@@ -1066,10 +1068,24 @@ let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
 let queued = 0;
-function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, source = byVoice ? 'voice' : 'overlay', turnId = appTurnId() } = {}) {
+const attachments = createAttachments();
+const selectionRequests = new Map();
+const submitTurn = createTurnSubmissions({
+  attachments, send: appEvents.send,
+  canSubmit: ({ interrupt } = {}) => qwen.error ? 'model_config' : intro || (!interrupt && (busy || queued)) ? 'busy' : null,
+  enqueue,
+});
+async function selectedFiles({ source, paths }) {
+  const requestId = selectionRequests.get(source) ?? null;
+  selectionRequests.delete(source);
+  const result = await attachments.select(source, paths);
+  appEvents.send(source, { type: 'attachment_pick_result', requestId, ...result });
+}
+function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null, source = byVoice ? 'voice' : 'overlay', turnId = appTurnId(), files = [] } = {}) {
   if (interrupt && busy) interruptQuietly('new request');
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, { source, turnId })).catch((e) => console.error('prompt', e))
+  const context = { source, turnId, files };
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, context)).catch((e) => console.error('prompt', e))
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
@@ -1514,7 +1530,8 @@ const desk = newsDesk({
 const stir = desk.stir;
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, { source, turnId } = {}) {
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, context = {}) {
+  const { source, turnId, files = [] } = context;
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
@@ -1598,7 +1615,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because, fix: handoff.fix })}` : toAgent;
     const sent = brief ? `${asked}\n(${brief.note})` : asked;
     // An area snap rides along as an image in the same message.
-    const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
+    const content = files.length ? [
+      { type: 'text', text: sent },
+      ...files.flatMap(({ name, part }) => [{ type: 'text', text: `Attached file: ${name}`, attachment: true }, { ...part, attachment: true }]),
+      ...(image ? [image] : []),
+    ] : image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
@@ -1710,7 +1731,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (retryCount < 2 && firstFree(chainOrder(), limits).pick) {
         // The backup says how to give Roamies more of ChatGPT, since the error that would have isn't shown.
         const fix = explain('reply', err).where === 'chatgpt' ? chatGPTUsageHelp() : '';
-        retryNext = { text, image, note, byVoice, listenAfter, news, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1, fix } };
+        retryNext = { text, image, note, byVoice, listenAfter, news, files, source, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1, fix } };
       }
     }
     if (retryNext) ui({ kind: 'agent', e: { type: 'done' } });
@@ -1748,7 +1769,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   }
   if (retryNext) {
     const r = retryNext; retryNext = null; retryInfo = r.info;
-    enqueue(r.text, { image: r.image, note: r.note, byVoice: r.byVoice, listenAfter: r.listenAfter, news: r.news });
+    enqueue(r.text, { image: r.image, note: r.note, byVoice: r.byVoice, listenAfter: r.listenAfter, news: r.news, files: r.files, source: r.source });
   }
 }
 const STALL_MS = 120_000;
@@ -1769,7 +1790,7 @@ function showAsk(opts, signal) {
   if (onboarding && opts.choices) opts = { ...opts, placeholder: `${opts.placeholder} Type y to allow.` };
   to({ kind: 'ask', id, ...opts });
   return new Promise((resolve) => {
-    pending.set(id, resolve);
+    pending.set(id, opts.bar ? (answer, metadata) => resolve(metadata ?? answer) : resolve);
     // Another route finished first (e.g. the OAuth callback server): close the input bubble.
     signal?.addEventListener('abort', () => { pending.delete(id); to({ kind: 'cancel_ask', id }); resolve(null); }, { once: true });
   });
@@ -2580,9 +2601,10 @@ async function typeToAsk({ interrupt = false, value = '' } = {}) {
   if (VOICE_ON()) speech.prewarm(); // the reply may be spoken: its socket opens while they type
   frontSoon = { at: Date.now(), p: whereNow() }; // and the front window, as for talking
   const ctl = barAsk = new AbortController();
-  const text = await ask({ placeholder: 'Ask me anything…', bar: true, ...(value ? { value } : {}) }, ctl.signal);
+  const answer = await ask({ placeholder: 'Ask me anything…', bar: true, ...(value ? { value } : {}) }, ctl.signal);
   if (barAsk === ctl) barAsk = null;
-  if (text?.trim()) enqueue(text.trim(), { interrupt });
+  if (typeof answer === 'string' && answer.trim()) enqueue(answer.trim(), { interrupt });
+  if (answer && typeof answer === 'object') submitTurn(answer.source, answer, { interrupt });
 }
 function onWriteTap() {
   if (onboarding) return;
@@ -3034,6 +3056,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'app_subscribe') appEvents.subscribe(m.source, m);
+  else if (m.type === 'attachment_pick' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) selectionRequests.set(m.source, m.requestId);
+  else if (m.type === 'attachment_selected' && typeof m.source === 'string') selectedFiles(m).catch(() => {});
+  else if (m.type === 'turn_submit') submitTurn(m.source, m);
   else if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
@@ -3048,7 +3073,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
   } else if (m.type === 'panel_fishvoice' && typeof m.id === 'string') setFishVoice(m.id.slice(0, 300));
   else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
-  else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
+  else if (m.type === 'answer') {
+    const answer = pending.get(m.id);
+    pending.delete(m.id);
+    answer?.(m.text ?? null, typeof m.text === 'string' && Array.isArray(m.attachmentIds) ? m : undefined);
+  }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });

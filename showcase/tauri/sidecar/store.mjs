@@ -106,7 +106,7 @@ export async function archiveFolded(id, messages) {
 // image was really seen, so a resumed session doesn't decide it never got one.
 const SHOT = "[A screenshot was here and you did see it when you answered; the image was removed afterwards to save space, so its absence doesn't mean you didn't see it. The screen has likely changed since: look again before describing or pointing at what's on it now.]";
 const stripImages = (content) =>
-  Array.isArray(content) ? content.map((p) => (p?.type === 'image' ? { type: 'text', text: SHOT } : p)) : content;
+  Array.isArray(content) ? content.map((p) => (p?.attachment ? { type: 'text', text: '[Attachment removed after the turn.]', attachment: true } : p?.type === 'image' ? { type: 'text', text: SHOT } : p)) : content;
 export function forDisk(messages) {
   return messages
     .filter((m) => m.role !== 'system')

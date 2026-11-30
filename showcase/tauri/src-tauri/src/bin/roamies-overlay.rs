@@ -225,6 +225,25 @@ mod imp {
                 );
             };
             match cmd {
+                "attachment_pick" => {
+                    let dialog = gtk::FileChooserNative::new(
+                        Some("Attach files"), Some(&win2), gtk::FileChooserAction::Open, Some("Attach"), Some("Cancel"),
+                    );
+                    dialog.set_select_multiple(true);
+                    dialog.connect_response(|dialog, response| {
+                        let paths: Vec<String> = if response == gtk::ResponseType::Accept {
+                            dialog.filenames().iter().take(5).map(|path| path.to_str().unwrap_or("").to_owned()).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let line = serde_json::json!({ "type": "attachment_selection", "paths": paths });
+                        println!("{line}");
+                        let _ = std::io::stdout().flush();
+                        dialog.destroy();
+                    });
+                    dialog.show();
+                    reply(true, serde_json::Value::Null);
+                }
                 "sidecar_send" => {
                     let msg = args.get("msg").cloned().unwrap_or(serde_json::Value::Null);
                     let line = serde_json::json!({ "type": "sidecar_send", "msg": msg });
