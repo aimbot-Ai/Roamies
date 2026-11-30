@@ -8,14 +8,18 @@ import vm from 'node:vm';
 const noop = () => {};
 const calls = [], timers = [];
 const el = () => new Proxy({ style: {}, setAttribute: noop, addEventListener: noop, focus: noop }, { get: (t, k) => (k in t ? t[k] : noop) });
+const listeners = {};
+const field = el();
+field.addEventListener = (type, listener) => { listeners[type] = listener; };
+const bar = { ptr: noop, close: noop, value: 'A question' };
 let over = false; // whether the page has something clickable under the cursor
 const window = {
   __TAURI__: { core: { invoke: (cmd, args) => { calls.push([cmd, args]); return Promise.resolve(true); } } },
-  Roamie: { ptr: () => over },
+  Roamie: { ptr: () => over, askBar: bar },
 };
 const ctx = {
   window, Roamie: window.Roamie, navigator: { platform: 'MacIntel' }, performance, Math, JSON, Promise, Set, Map, Array, Object, String, Number, RegExp, Date,
-  document: { createElement: el, addEventListener: noop, body: el(), hidden: false },
+  document: { createElement: () => field, addEventListener: noop, body: el(), hidden: false },
   addEventListener: noop, setTimeout: noop, clearTimeout: noop, clearInterval: noop, setInterval: (f, ms) => { timers.push([f, ms]); return timers.length; },
   matchMedia: () => ({ matches: false, addEventListener: noop }), requestAnimationFrame: noop, innerWidth: 1512, innerHeight: 982,
 };
@@ -70,4 +74,39 @@ console.log('host click-through tests: passed');
   assert.equal(hidden, 2, 'turning it off leaves the Roamie alone');
   delete window.Roamie.notch;
   console.log('host capsule-summon tests: passed');
+}
+
+// With emotes disabled, each prompt still goes to its original surface and can resolve.
+{
+  const R = window.Roamie;
+  const agent = R.tiles[0].creature.agent;
+  const handle = { close: noop, focus: noop };
+  const answers = () => calls.flatMap(([cmd, args]) => cmd === 'sidecar_send' && args.msg.type === 'answer' ? [args.msg.text] : []);
+  const key = (k) => ({ key: k, preventDefault: noop });
+  let masked, typed, choose, reminder;
+  R.emotes = false;
+  agent.act = () => assert.fail('emotes are disabled');
+  agent.prompt = (opts) => { masked = opts.mask; return handle; };
+  bar.open = (opts) => { typed = opts.onKey; };
+  R.notch = { enabled: true, begin: noop, prompt: (_question, _choices, callback) => { choose = callback; return handle; } };
+  R.ink = { reminders: (m) => { reminder = m; } };
+  calls.length = 0;
+
+  window.__roamieHost({ kind: 'ask', id: 'typed', bar: true });
+  typed(key('Enter'));
+  window.__roamieHost({ kind: 'ask', id: 'key', bar: true, mask: true });
+  assert.equal(masked, true);
+  assert.equal(field.type, 'password');
+  field.value = 'fixture-key';
+  listeners.keydown(key('Enter'));
+  window.__roamieHost({ kind: 'ask', id: 'cancel-key', mask: true });
+  listeners.keydown(key('Escape'));
+  window.__roamieHost({ kind: 'ask', id: 'allow', choices: ['Allow', 'Decline'] });
+  choose(0);
+  window.__roamieHost({ kind: 'ask', id: 'decline', choices: ['Allow', 'Decline'] });
+  choose(1);
+  assert.deepEqual(answers(), ['A question', 'fixture-key', null, 'yes', null]);
+  window.__roamieHost({ kind: 'list', id: 'reminder' });
+  assert.equal(reminder?.id, 'reminder');
+  console.log('host prompt and reminder tests: passed');
 }

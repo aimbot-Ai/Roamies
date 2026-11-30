@@ -67,6 +67,7 @@
       const pres = { state: 'shown', u: 1, v: null, tx: 0, ty: 0, landed: false, launched: false, crouched: false };
       let mask = null, EW = 800, EH = 600;
       const startAct = (name, quiet) => {
+        if (o.id === 'sidekick' && Roamie.emotes === false) return;
         if (pres.state !== 'shown') { pending = name; return; }
         act = { name, a: 0, dur: name === 'upset' ? 3.4 : name === 'hype' ? 2.8 : 3.1 };
         m.mode = 'rest'; m.rest = act.dur;

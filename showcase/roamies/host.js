@@ -5,6 +5,7 @@
 (() => {
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) return;
+  Roamie.emotes = false;
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   const typing = (on) => invoke('set_typing', { on }).catch(() => {});
   // Drawings (ink.js) talk to the sidecar (started, waits done, buttons, closed cards) and arm the shell's click watch.
@@ -141,6 +142,7 @@
     const question = m.prompt || m.placeholder || '';
     // A yes/no: Allow answers yes, any other button no. The field only takes keys then (Y, N, Tab, arrows, Enter).
     const choices = Array.isArray(m.choices) && m.choices.length ? m.choices.map(String) : null;
+    // Masked input still uses the agent's password bubble when the capsule is active.
     const h = capR() && choices && !m.mask
       ? N().prompt(question, choices, (i) => finishAsk(i === 0 ? 'yes' : null))
       : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : null) });
@@ -410,6 +412,7 @@
       // The parts of a "do this, then that" request, ticking off.
       case 'trail': a.cards?.trail(e); break;
       case 'emote':
+        if (Roamie.emotes === false) break;
         nextMood = MOODS[e.action] ?? null;
         if (!capR()) a.act(e.action);
         break;
@@ -576,7 +579,7 @@
       return;
     }
     // Launch (and the relaunch after an update): the capsule says hi when it's on, else the Roamie waves by the cursor.
-    if (m.kind === 'greet') { if (notchOn()) N().hello(); else getAgent().act('wave'); return; }
+    if (m.kind === 'greet') { if (notchOn()) N().hello(); else if (Roamie.emotes !== false) getAgent().act('wave'); return; }
     if (m.kind === 'intro') { if (capR()) N().say(m.text); else getAgent().intro(m.x, m.text); return; }
     if (m.kind === 'esc') { onEsc(); return; }
     if (m.kind === 'summon') {
@@ -591,7 +594,7 @@
         return;
       }
       const a = getAgent();
-      if (m.show || !a.visible) { if (a.show({ summoned: true })) a.act('wave'); Roamie.agentHome?.show?.(); }
+      if (m.show || !a.visible) { if (a.show({ summoned: true }) && Roamie.emotes !== false) a.act('wave'); Roamie.agentHome?.show?.(); }
       else {
         // Sent away mid-answer: it stops talking too, like Esc (#108).
         if (responding || Roamie.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'hide' }); Roamie.voiceOut?.stop(); }
