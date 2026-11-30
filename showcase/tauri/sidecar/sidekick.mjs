@@ -60,6 +60,7 @@ import { createChatMemory, loadChatSessions } from './chat-memory.mjs';
 import { createAttachments } from './attachments.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents } from './app-events.mjs';
+import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
 import { QWEN_PROVIDER, QWEN_MODEL_ID, activeModelProvider, registerQwen, resolveQwen } from './qwen.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
@@ -91,7 +92,17 @@ const guideVoices = new Set();
 const volumeNow = () => (Number.isFinite(Number(config.volume)) ? Math.max(0, Math.min(100, Math.round(Number(config.volume)))) : 100);
 const chatMemory = createChatMemory(() => loadChatSessions(STORE_DIR));
 onSessionChange(chatMemory.invalidate);
-const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }));
+const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }), {
+  state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot() }),
+});
+// Allow prompts: each is answered once, from whichever window gets there first. A question nobody answers counts as a
+// no after ten minutes, a background agent's after a day.
+const AGENT_ASK_TTL = 24 * 3600_000;
+const approvals = createApprovals({ publish: (kind, payload) => appEvents.publish(kind, payload) });
+const askSummary = (text) => { const t = redact(String(text ?? '')).replace(/\s+/g, ' ').trim(); return t.length > 1000 ? `${t.slice(0, 999)}…` : t; };
+// Mic and voice levels (0 to 1), to every window. The voice's come from the one window that plays it.
+const meters = createMeters({ emit: appEvents.broadcast });
+let playbackOwner = null;
 const ui = (msg) => {
   const a = msg.kind === 'agents' && msg.e?.agent;
   if (a) appEvents.publish('agent.state', { agentId: a.id, status: a.state });
@@ -240,7 +251,39 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 let routed = null, defaultPick = null;
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
-const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true });
+const saveConfig = () => writeJson(CONFIG_PATH, savedConfig, { backup: true });
+// Settings every window shares (shared-state.mjs): set to a value, saved first, then announced once with a new revision.
+const onOff = (v) => typeof v === 'boolean';
+const sharedSettings = createSharedSettings({
+  rules: {
+    sound: onOff, lite: onOff, allowActions: onOff, skipAllow: onOff, voice: onOff, autoListen: onOff, liveVoice: onOff,
+    listenEvery: onOff, snoozeListen: onOff, muteWhileTalking: onOff, wakeWord: (v) => WAKE_OK && onOff(v),
+    volume: (v) => Number.isInteger(v) && v >= 0 && v <= 100, listenSecs: (v) => LISTEN_SECS.includes(v),
+  },
+  read: (key) => (key === 'volume' ? volumeNow() : key === 'listenSecs' ? listenSecs() : key === 'muteWhileTalking' ? config.muteWhileTalking !== false : !!config[key]),
+  commit: (key, value) => writeJson(CONFIG_PATH, () => ({ ...savedConfig(), [key]: value }), { backup: true, strict: true, afterWrite: () => { config[key] = value; } }),
+  publish: (kind, change) => {
+    appEvents.publish(kind, change);
+    try { settingChanged(change.key, change.value); } catch (e) { console.error('setting', e); }
+  },
+});
+function settingChanged(key, value) {
+  if (key === 'volume') ui({ kind: 'volume', v: value / 100 });
+  else if (key === 'sound') ui({ kind: 'sound', on: value });
+  else if (key === 'allowActions') agents.setAllow(value); // the live section picks this up
+  else if (key === 'liveVoice' && !value) endLive('off');
+  if (['lite', 'liveVoice', 'listenEvery', 'wakeWord'].includes(key)) agentStale = true;
+  if (['sound', 'voice', 'muteWhileTalking', 'wakeWord'].includes(key)) voiceConfig();
+  if (key === 'voice' && value && !voiceReady()) startVoiceDownload();
+  menu();
+  if (onboarding) obState();
+}
+// From the panel, the tray and the guide. Not saved: the page is told the value it still has.
+async function setShared(key, value) {
+  const { status } = await sharedSettings.set({ key, value });
+  if (status !== 'ok') { menu(); if (onboarding) obState(); }
+  return status === 'ok';
+}
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
 // The key is the user's own: in the Keychain (macOS), DPAPI-encrypted (Windows) or the desktop's keyring (Linux),
@@ -715,7 +758,9 @@ tools.push({
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
 const agents = createAgents({
-  fork, ui, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
+  fork, ui, root: agentsRoot(), userName,
+  approvals: { open: (ask, done) => approvals.open({ ...ask, summary: askSummary(ask.summary) }, done, AGENT_ASK_TTL), resolve: approvals.resolve },
+  runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
@@ -1794,11 +1839,29 @@ function showAsk(opts, signal) {
   const to = onboarding ? ob : ui;
   // The setup guide has no buttons: its answer box takes a typed y.
   if (onboarding && opts.choices) opts = { ...opts, placeholder: `${opts.placeholder} Type y to allow.` };
-  to({ kind: 'ask', id, ...opts });
   return new Promise((resolve) => {
-    pending.set(id, opts.bar ? (answer, metadata) => resolve(metadata ?? answer) : resolve);
+    let approvalId = null;
+    const finish = (answer) => { pending.delete(id); signal?.removeEventListener('abort', cancel); resolve(answer); };
     // Another route finished first (e.g. the OAuth callback server): close the input bubble.
-    signal?.addEventListener('abort', () => { pending.delete(id); to({ kind: 'cancel_ask', id }); resolve(null); }, { once: true });
+    const cancel = () => {
+      if (approvalId) return approvals.resolve(approvalId, false, 'cancelled');
+      to({ kind: 'cancel_ask', id });
+      finish(null);
+    };
+    if (signal?.aborted) return resolve(null);
+    if (opts.choices && !opts.mask) {
+      // Answered, from any window: the bubble closes wherever it's still up.
+      approvalId = approvals.open({ summary: askSummary(opts.prompt || opts.placeholder) }, (allow) => {
+        to({ kind: 'cancel_ask', id });
+        finish(allow ? 'yes' : null);
+      });
+    }
+    pending.set(id, (answer, metadata) => {
+      if (approvalId) approvals.resolve(approvalId, isYes(answer));
+      else finish(opts.bar ? metadata ?? answer : answer);
+    });
+    signal?.addEventListener('abort', cancel, { once: true });
+    to({ kind: 'ask', id, ...opts });
   });
 }
 
@@ -2803,19 +2866,16 @@ async function onMenu(id, via) {
   else if (id === 'syncallow') { syncAllowOnce = true; await syncPass().catch(() => {}); }
   else if (id === 'syncstop') { config.syncDir = ''; syncKey = null; syncAllowOnce = false; if (config.syncKeySaved) { await secrets.delete(SYNC_KEY).catch(() => {}); config.syncKeySaved = false; } saveConfig(); syncInfo = { at: null, error: null }; menu(); say('Stopped syncing. Everything stays on this computer, and the folder copy is left as it was.', 'happy'); }
   else if (id === 'gamemode' && HANDS_OK) { config.gameSidebar = config.gameSidebar === false; saveConfig(); menu(); gameModeTick().catch(() => {}); }
-  else if (/^volume:\d{1,3}$/.test(id)) { config.volume = Math.min(100, Number(id.slice(7))); saveConfig(); ui({ kind: 'volume', v: volumeNow() / 100 }); menu(); }
-  else if (id === 'sound') { config.sound = !config.sound; saveConfig(); ui({ kind: 'sound', on: config.sound }); voiceConfig(); menu(); }
+  else if (/^volume:\d{1,3}$/.test(id)) await setShared('volume', Math.min(100, Number(id.slice(7))));
+  else if (id === 'sound') await setShared('sound', !config.sound);
   else if (id === 'lite') {
-    config.lite = !config.lite; saveConfig(); agentStale = true; menu();
-    say(config.lite ? 'Lite mode on. I\'ll stick to talking, your list, opening things and web search.' : 'Lite mode off. Everything\'s back on.', 'happy');
+    if (await setShared('lite', !config.lite)) say(config.lite ? 'Lite mode on. I\'ll stick to talking, your list, opening things and web search.' : 'Lite mode off. Everything\'s back on.', 'happy');
   }
   else if (id === 'notch_off' || id === 'notch_drop' || (id === 'notch_spread' && notchScreen)) { config.notch = id.slice(6); saveConfig(); notchUi(); voiceConfig(); menu(); }
   else if (id === 'actions') {
-    config.allowActions = !config.allowActions; agents.setAllow(config.allowActions); saveConfig(); menu(); // live section picks this up
-    say(config.allowActions ? 'File edits and commands are on. I promise to be careful.' : 'File edits and commands are off. Hands to myself!', config.allowActions ? 'determined' : 'happy');
+    if (await setShared('allowActions', !config.allowActions)) say(config.allowActions ? 'File edits and commands are on. I promise to be careful.' : 'File edits and commands are off. Hands to myself!', config.allowActions ? 'determined' : 'happy');
   } else if (id === 'skipallow') {
-    config.skipAllow = !config.skipAllow; saveConfig(); menu();
-    say(config.skipAllow ? "I'll go ahead without asking Allow first. Turn it off any time on the General page." : "I'll ask before risky steps again.", config.skipAllow ? 'determined' : 'happy');
+    if (await setShared('skipAllow', !config.skipAllow)) say(config.skipAllow ? "I'll go ahead without asking Allow first. Turn it off any time on the General page." : "I'll ask before risky steps again.", config.skipAllow ? 'determined' : 'happy');
   } else if (id === 'update') checkUpdates(true);
   else if (id === 'install_update') installUpdate();
   else if (id === 'login') setLogin(!login.on);
@@ -2826,13 +2886,13 @@ async function onMenu(id, via) {
   else if (id === 'snap') areaSnap();
   else if (id === 'list') showList({ seconds: 20 });
   else if (id.startsWith('mic:') && VOICE_OK) { config.mic = id.slice(4, 304); saveConfig(); micPick(); menu(); }
-  else if (id === 'mutetalk') { config.muteWhileTalking = config.muteWhileTalking === false; saveConfig(); voiceConfig(); menu(); }
-  else if (id === 'autolisten') { config.autoListen = !config.autoListen; saveConfig(); menu(); }
-  else if (id === 'livevoice') { config.liveVoice = !config.liveVoice; if (!config.liveVoice) endLive('off'); saveConfig(); agentStale = true; menu(); }
-  else if (id === 'listenevery') { config.listenEvery = !config.listenEvery; saveConfig(); agentStale = true; menu(); }
-  else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) { config.listenSecs = Number(id.slice(11)); saveConfig(); menu(); }
-  else if (id === 'snoozelisten') { config.snoozeListen = !config.snoozeListen; saveConfig(); menu(); }
-  else if (id === 'wakeword' && WAKE_OK) { config.wakeWord = !config.wakeWord; saveConfig(); agentStale = true; voiceConfig(); menu(); }
+  else if (id === 'mutetalk') await setShared('muteWhileTalking', config.muteWhileTalking === false);
+  else if (id === 'autolisten') await setShared('autoListen', !config.autoListen);
+  else if (id === 'livevoice') await setShared('liveVoice', !config.liveVoice);
+  else if (id === 'listenevery') await setShared('listenEvery', !config.listenEvery);
+  else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) await setShared('listenSecs', Number(id.slice(11)));
+  else if (id === 'snoozelisten') await setShared('snoozeListen', !config.snoozeListen);
+  else if (id === 'wakeword' && WAKE_OK) await setShared('wakeWord', !config.wakeWord);
   else if (id === 'wakename' && WAKE_OK) {
     const typed = await ask({ prompt: `Wake word: what should come after "Hey"? (now ${wakeName(config)}; leave empty for Roamies)`, placeholder: 'Jarvis' });
     if (typed == null) return;
@@ -2843,8 +2903,7 @@ async function onMenu(id, via) {
   }
   else if (id === 'voicedl') startVoiceDownload();
   else if (id === 'voice') {
-    config.voice = !config.voice; saveConfig(); voiceConfig(); menu();
-    if (config.voice && !voiceReady()) return startVoiceDownload();
+    if (!await setShared('voice', !config.voice) || (config.voice && !voiceReady())) return; // the download has started
     say(config.voice ? `Voice is on. ${talkHow()} to talk to me.` : `Voice is off. You can still ask me from my ${TRAY} icon.`, 'happy');
   }
 }
@@ -3036,11 +3095,11 @@ async function onGuide(m) {
   else if (m.type === 'ob_login_cancel') cancelLogin(typeof m.id === 'string' ? m.id : undefined);
   else if (m.type === 'ob_apikey') apiKeyLogin(m.provider, String(m.key ?? '')).catch((e) => { const p = problem('key', e, { store: KEY_STORE }); ob({ kind: 'login', provider: m.provider, phase: 'error', error: p.text, ...linked(p) }); });
   else if (m.type === 'ob_files') ob({ kind: 'files', status: await filesStatus(!!m.request) });
-  else if (m.type === 'set_actions') { config.allowActions = !!m.on; agents.setAllow(config.allowActions); saveConfig(); menu(); obState(); }
+  else if (m.type === 'set_actions') await setShared('allowActions', !!m.on);
   else if (m.type === 'set_login') setLogin(!!m.on);
-  else if (m.type === 'ob_lite') { config.lite = !!m.on; saveConfig(); agentStale = true; menu(); obState(); }
-  else if (m.type === 'ob_autolisten') { config.autoListen = !!m.on; saveConfig(); menu(); obState(); }
-  else if (m.type === 'ob_wake' && WAKE_OK) { config.wakeWord = !!m.on; saveConfig(); agentStale = true; voiceConfig(); menu(); obState(); }
+  else if (m.type === 'ob_lite') await setShared('lite', !!m.on);
+  else if (m.type === 'ob_autolisten') await setShared('autoListen', !!m.on);
+  else if (m.type === 'ob_wake' && WAKE_OK) await setShared('wakeWord', !!m.on);
   else if (m.type === 'ob_voice_model') getVoiceModel();
   else if (m.type === 'ob_look') setLook(m.look);
   else if (m.type === 'ob_size' && SIZES.some(([s]) => s === m.size)) { config.size = m.size; saveConfig(); ui({ kind: 'size', size: config.size }); menu(); }
@@ -3062,6 +3121,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'app_subscribe') appEvents.subscribe(m.source, m);
+  else if (m.type === 'settings_set' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80 && Number.isSafeInteger(m.expectedRevision)) {
+    const { source, requestId, key, value, expectedRevision } = m;
+    sharedSettings.set({ key, value, expectedRevision }).then((result) => appEvents.send(source, { type: 'settings_set_result', requestId, ...result }))
+      .catch((e) => console.error('settings', e));
+  }
+  else if (m.type === 'approval_resolve' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80 && ['allow', 'deny'].includes(m.decision)) {
+    const result = approvals.resolve(String(m.approvalId), m.decision === 'allow');
+    appEvents.send(m.source, { type: 'approval_resolve_result', requestId: m.requestId, status: result ? 'closed' : 'unknown', ...result });
+  }
+  // Levels: the mic's only from the shell (no window), the voice's only from the window playing it.
+  else if (m.type === 'voice_meter') { if (m.source == null) meters.sample('mic', m.level, m.reset === true); }
+  else if (m.type === 'playback_meter') { if (m.source != null && (m.source === playbackOwner || (onboarding && m.source === 'onboarding'))) meters.sample('voice', m.level, m.reset === true); }
   else if (m.type === 'attachment_pick' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) selectionRequests.set(m.source, m.requestId);
   else if (m.type === 'attachment_selected' && typeof m.source === 'string') selectedFiles(m).catch(() => {});
   else if (m.type === 'turn_submit') submitTurn(m.source, m);
@@ -3093,6 +3164,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     answer?.(m.text ?? null, typeof m.text === 'string' && Array.isArray(m.attachmentIds) ? m : undefined);
   }
   else if (m.type === 'ui_ready') {
+    if (typeof m.source === 'string' && playbackOwner !== m.source) { playbackOwner = m.source; meters.sample('voice', 0, true); }
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
     ui({ kind: 'volume', v: volumeNow() / 100 });

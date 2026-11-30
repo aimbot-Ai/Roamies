@@ -247,7 +247,7 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
  * config: { model() → what to run on, creds(model) → { apiKey, accountId }, allowActions(), image() → this request's
  * snap or null, open(path), reveal(path) }, safety: { checkRead, checkWrite, checkOpen } from safety.mjs, home.
  */
-export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
+export function createAgents({ fork, ui, approvals = null, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
   const agents = new Map(), procs = new Map();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
@@ -398,7 +398,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
     } else if (m.t === 'ask') {
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
-      a.state = 'waiting'; a.told = false; a.ask = { id: m.id, question: one(m.question, 300) };
+      dropAsk(a);
+      const ask = { id: m.id, question: one(m.question, 300) };
+      a.state = 'waiting'; a.told = false; a.ask = ask;
+      // Any window may answer, once (shared-state.mjs).
+      if (approvals) ask.approvalId = approvals.open({ agentId: a.id, summary: `${a.title}: ${ask.question}` }, (allow) => { if (a.ask === ask) settle(a, p, allow); });
       tell('ask', a); saveState(a);
     } else if (m.t === 'ask_cancel') { if (a.ask?.id === m.id) resume(a); }
     else if (m.t === 'creds') {
@@ -407,8 +411,17 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     } else if (m.t === 'finish') a.result = m.result;
     else if (m.t === 'end') p.end = m;
   }
+  function dropAsk(a) {
+    const ask = a.ask;
+    a.ask = null;
+    if (ask?.approvalId) approvals.resolve(ask.approvalId, false, 'cancelled'); // already answered: nothing happens
+  }
+  function settle(a, p, allow) {
+    if (p.child.connected) p.child.send({ t: 'reply', id: a.ask.id, value: !!allow });
+    resume(a);
+  }
   function resume(a) {
-    a.ask = null; a.told = true;
+    dropAsk(a); a.told = true;
     if (a.state === 'waiting') { a.state = 'working'; a.workFrom = now(); const p = procs.get(a.id); if (p) p.event = now(); }
     tell('update', a); saveState(a);
   }
@@ -418,7 +431,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     procs.delete(a.id);
     clearTimeout(p.kill);
     if (a.state === 'working' && a.workFrom) a.workMs += now() - a.workFrom;
-    a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null;
+    a.workFrom = null; dropAsk(a); a.ended = now(); a.tool = null;
     if (p.stopping) { a.state = p.stopping.state; a.reason = p.stopping.reason; if (a.state !== 'done') a.result = null; }
     else if (p.end?.ok && a.result) a.state = 'done';
     else { a.state = 'failed'; a.result = null; a.reason = p.end?.error ? one(p.end.error, 120) : `It crashed (${code ?? signal})`; }
@@ -469,8 +482,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   function answer(id, allow) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a?.ask || !p) return false;
-    p.child.send({ t: 'reply', id: a.ask.id, value: !!allow });
-    resume(a);
+    if (a.ask.approvalId) return approvals.resolve(a.ask.approvalId, !!allow)?.decision === (allow ? 'allow' : 'deny');
+    settle(a, p, allow);
     return true;
   }
   const inside = (a, p) => {

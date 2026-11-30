@@ -278,6 +278,13 @@ fn handle_voice(app: &AppHandle, msg: Value) {
         to_overlays(app, &ui);
         return;
     }
+    // The mic's level, for every window (the sidecar passes it on); back to nothing once the mic is off.
+    match msg.get("type").and_then(Value::as_str) {
+        Some("level") => to_sidecar(app, &json!({ "type": "voice_meter", "level": msg.get("v") })),
+        Some("final") | Some("error") => to_sidecar(app, &json!({ "type": "voice_meter", "level": 0, "reset": true })),
+        Some("state") if msg["state"] != "listening" => to_sidecar(app, &json!({ "type": "voice_meter", "level": 0, "reset": true })),
+        _ => {}
+    }
     // While the setup guide is open, talking is just the "try it" test: it never reaches the agent.
     if ONBOARDING.load(Ordering::Relaxed) {
         // Nothing answers here, so the listening pill goes as soon as the words are in.

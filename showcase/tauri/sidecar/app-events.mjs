@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now, replayCount = 512, replayBytes = 512 * 1024 } = {}) {
+export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now, replayCount = 512, replayBytes = 512 * 1024, state = () => ({}) } = {}) {
   const subscribers = new Map();
   const agents = new Map();
   const replay = [];
@@ -20,7 +20,7 @@ export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now,
     }
     send(source, {
       type: 'app_snapshot', requestId, epoch, throughSeq: seq,
-      state: { agents: [...agents.values()] }, activeTurn,
+      state: { ...state(), agents: [...agents.values()] }, activeTurn,
     });
   }
 
@@ -40,11 +40,17 @@ export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now,
     replay.push({ event, size });
     bytes += size;
     while (replay.length > replayCount || bytes > replayBytes) bytes -= replay.shift().size;
+    broadcast(event);
+  }
+
+  // To every window, outside the durable sequence (meters): never replayed, so a missed one leaves no gap.
+  function broadcast(message) {
+    const at = now();
     for (const [source, lastSeen] of subscribers) {
-      if (event.at - lastSeen > 60_000) subscribers.delete(source);
-      else send(source, event);
+      if (at - lastSeen > 60_000) subscribers.delete(source);
+      else send(source, message);
     }
   }
 
-  return { subscribe, publish, send };
+  return { subscribe, publish, broadcast, send };
 }

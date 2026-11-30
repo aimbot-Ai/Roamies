@@ -1,7 +1,7 @@
 (() => {
   const invoke = window.__TAURI__?.core?.invoke;
   if (!invoke) return;
-  let epoch, seq, requestId, lastRequest = 0;
+  let epoch, seq, requestId, lastRequest = 0, settingsRevision = 0;
 
   function send(msg) {
     return invoke('sidecar_send', { msg }).catch(() => {});
@@ -18,6 +18,7 @@
       if (message.requestId !== requestId) return;
       epoch = message.epoch;
       seq = message.throughSeq;
+      settingsRevision = message.state?.settings?.revision ?? 0;
     } else if (message.type === 'app_ready') {
       if (message.requestId !== requestId || message.epoch !== epoch) return;
       if (seq !== message.throughSeq) {
@@ -31,6 +32,7 @@
       }
       if (message.seq <= seq) return;
       seq = message.seq;
+      if (message.kind === 'settings.changed') settingsRevision = message.payload.revision;
     }
     window.dispatchEvent(new CustomEvent('griffin-app-message', { detail: message }));
   };
@@ -46,6 +48,17 @@
       send({ type: 'chat_node_get', nodeId, requestId });
       return requestId;
     },
+    // Sets a shared setting to a value; a conflict (another window changed something first) comes back as the result.
+    setSetting(key, value, expectedRevision = settingsRevision) {
+      const requestId = crypto.randomUUID();
+      send({ type: 'settings_set', key, value, expectedRevision, requestId });
+      return requestId;
+    },
+    resolveApproval(approvalId, decision) {
+      const requestId = crypto.randomUUID();
+      send({ type: 'approval_resolve', approvalId, decision, requestId });
+      return requestId;
+    },
     async pickAttachments(requestId = crypto.randomUUID()) {
       await send({ type: 'attachment_pick', requestId });
       if (window.ROAMIE_LINUX === 'wayland' && !window.__TAURI__?.event) await invoke('attachment_pick', {});
@@ -58,4 +71,13 @@
   };
   subscribe();
   setInterval(subscribe, 15_000);
+  // The window that plays the voice says how loud it is, and once more when it goes quiet.
+  const voice = window.Roamie?.voiceOut;
+  let sounding = false;
+  if (voice) setInterval(() => {
+    const on = voice.playing();
+    if (on) send({ type: 'playback_meter', level: voice.loudness() });
+    else if (sounding) send({ type: 'playback_meter', level: 0, reset: true });
+    sounding = on;
+  }, 60);
 })();

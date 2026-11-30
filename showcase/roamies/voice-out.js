@@ -114,13 +114,18 @@
     lead: () => lead,
     // That reply has nothing left to play: its end arrived (or it was stopped), and nothing is still sounding.
     finished(rid) { return !this.playing() && (!rid || over.has(rid)); },
-    // Smoothed RMS, roughly 0 (quiet) to 1 (loud speech).
-    level() {
-      if (!this.playing()) return (lv = 0);
+    // The same, unsmoothed: for the shared meter (app-events.js), which must not disturb the body's smoothing.
+    loudness() {
+      if (!this.playing()) return 0;
       meter.getFloatTimeDomainData(buf);
       let sum = 0;
       for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-      const v = Math.min(1, Math.sqrt(sum / buf.length) * 4);
+      return Math.min(1, Math.sqrt(sum / buf.length) * 4);
+    },
+    // Smoothed RMS, roughly 0 (quiet) to 1 (loud speech).
+    level() {
+      if (!this.playing()) return (lv = 0);
+      const v = this.loudness();
       return (lv += (v - lv) * (v > lv ? 0.5 : 0.15));
     },
     // The voice itself as it plays: the analyser's latest window of samples (-1..1), or null when silent. Shared

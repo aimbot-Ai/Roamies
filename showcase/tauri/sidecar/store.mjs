@@ -19,14 +19,15 @@ export function onSessionChange(listener) { sessionListeners.add(listener); retu
 const sessionsChanged = () => { for (const listener of sessionListeners) listener(); };
 
 const chains = new Map();
-/** Atomic JSON write. `backup` keeps the previous version as <file>.bak. */
-export function writeJson(file, data, { backup = false, afterWrite } = {}) {
+/** Atomic JSON write. `backup` keeps the previous version as <file>.bak. A function for `data` is read when its turn to
+ *  be written comes. `strict` rejects when the write fails, instead of only logging it. */
+export function writeJson(file, data, { backup = false, afterWrite, strict = false } = {}) {
   const run = async () => {
     await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
     const fh = await fs.open(tmp, 'w', 0o600);
     try {
-      await fh.writeFile(JSON.stringify(data, null, 2));
+      await fh.writeFile(JSON.stringify(typeof data === 'function' ? data() : data, null, 2));
       await fh.sync();
     } finally {
       await fh.close();
@@ -37,7 +38,7 @@ export function writeJson(file, data, { backup = false, afterWrite } = {}) {
   };
   const next = (chains.get(file) ?? Promise.resolve()).then(run, run);
   chains.set(file, next.catch(() => {}));
-  return next.catch((e) => console.error(`[store] write ${path.basename(file)} failed`, e));
+  return strict ? next : next.catch((e) => console.error(`[store] write ${path.basename(file)} failed`, e));
 }
 
 /** Resolves once every write queued so far has landed (or failed), so quitting never cuts one off. */
