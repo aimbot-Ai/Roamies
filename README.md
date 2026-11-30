@@ -302,7 +302,7 @@ the same license.
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. [Open an issue](https://github.com/KenKaiii/Roamies/issues)
+Bug reports, ideas and pull requests are welcome. [Open an issue](https://github.com/praxisinc/G.R.I.F.F.I.N/issues)
 to get started, read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request, and report security problems as described in [SECURITY.md](SECURITY.md).
 
 ## Learn with me
