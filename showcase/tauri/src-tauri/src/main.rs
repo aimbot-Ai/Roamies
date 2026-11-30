@@ -137,6 +137,30 @@ fn to_overlays(app: &AppHandle, msg: &Value) {
     }
 }
 
+fn to_app_window(app: &AppHandle, source: &str, msg: &Value) {
+    #[cfg(target_os = "linux")]
+    if source == "gtk-overlay" {
+        let mut host = LINUX_OVERLAY.lock().unwrap();
+        if let Some(stdin) = host.as_mut() {
+            let line = json!({ "type": "app_message", "msg": msg });
+            if writeln!(stdin, "{line}").is_err() || stdin.flush().is_err() {
+                *host = None;
+            }
+        }
+        return;
+    }
+    if let Some(window) = app.get_webview_window(source) {
+        let _ = window.eval(format!("window.__griffinAppEvent?.({msg})"));
+    }
+}
+
+fn window_to_sidecar(app: &AppHandle, source: &str, mut msg: Value) {
+    if let Some(message) = msg.as_object_mut() {
+        message.insert("source".into(), json!(source));
+        to_sidecar(app, &msg);
+    }
+}
+
 fn to_panel(app: &AppHandle, msg: &Value) {
     if let Some(w) = app.get_webview_window(PANEL_LABEL) {
         let _ = w.eval(format!("window.__panel&&__panel({msg})"));
@@ -346,8 +370,8 @@ fn to_sidekick_buddy(app: &AppHandle, msg: &Value) {
 }
 
 #[tauri::command]
-fn sidecar_send(app: AppHandle, msg: Value) {
-    to_sidecar(&app, &msg);
+fn sidecar_send(app: AppHandle, window: WebviewWindow, msg: Value) {
+    window_to_sidecar(&app, window.label(), msg);
 }
 
 /// The input bubble needs keystrokes: make the overlay key while typing, then hand focus back.
@@ -1251,7 +1275,7 @@ fn spawn_overlay_host(app: &AppHandle) -> tauri::Result<bool> {
                 match serde_json::from_str::<serde_json::Value>(&line) {
                     Ok(v) if v.get("type").and_then(|t| t.as_str()) == Some("sidecar_send") => {
                         if let Some(msg) = v.get("msg") {
-                            to_sidecar(&app2, msg);
+                            window_to_sidecar(&app2, "gtk-overlay", msg.clone());
                         }
                     }
                     Ok(_) => {}
@@ -1976,6 +2000,11 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("menu") => {
             if let Some(items) = msg.get("items").and_then(Value::as_array) {
                 set_menu(app, items);
+            }
+        }
+        Some("app_message") => {
+            if let (Some(source), Some(message)) = (msg.get("source").and_then(Value::as_str), msg.get("msg")) {
+                to_app_window(app, source, message);
             }
         }
         Some("ui") => {

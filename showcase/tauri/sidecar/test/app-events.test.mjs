@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { createAppEvents } from '../app-events.mjs';
+
+const inbox = new Map();
+const stream = createAppEvents((source, message) => {
+  if (source === 'closed') throw new Error('window closed');
+  const queue = inbox.get(source) ?? [];
+  queue.push(message);
+  inbox.set(source, queue);
+}, { epoch: 'one' });
+for (const source of ['panel', 'overlay', 'closed']) stream.subscribe(source, { requestId: source });
+stream.publish('turn.started', { source: 'panel' }, 'turn');
+stream.publish('reply.delta', { text: 'hello' }, 'turn');
+stream.subscribe('gtk-overlay', { requestId: 'late' });
+stream.publish('turn.finished', { outcome: 'ok' }, 'turn');
+assert.deepEqual(inbox.get('panel').map((m) => m.seq ?? m.throughSeq), [0, 1, 2, 3]);
+assert.deepEqual(inbox.get('overlay').slice(1), inbox.get('panel').slice(1));
+assert.equal(inbox.get('gtk-overlay')[0].activeTurn.text, 'hello');
+assert.equal(inbox.get('gtk-overlay')[1].seq, 3);
+
+let now = 0, id = 0, heartbeat;
+const subscriptions = [], delivered = [];
+const window = {
+  __TAURI__: { core: { invoke: async (_, args) => subscriptions.push(args.msg) } },
+  dispatchEvent: ({ detail }) => delivered.push(detail),
+};
+runInNewContext(readFileSync(new URL('../../../roamies/app-events.js', import.meta.url), 'utf8'), {
+  window, crypto: { randomUUID: () => String(++id) }, Date: { now: () => now },
+  setInterval: (f) => { heartbeat = f; },
+  CustomEvent: class { constructor(_, { detail }) { this.detail = detail; } },
+});
+const receive = window.__griffinAppEvent;
+receive({ ...inbox.get('panel')[0], requestId: '1' });
+receive(inbox.get('panel')[1]);
+receive(inbox.get('panel')[1]);
+now = 1000;
+receive(inbox.get('panel')[3]);
+assert.deepEqual(delivered.map((m) => m.seq ?? m.throughSeq), [0, 1]);
+assert.equal(subscriptions.at(-1).afterSeq, 1);
+heartbeat();
+const restarted = createAppEvents((_, message) => receive(message), { epoch: 'two' });
+restarted.subscribe('panel', subscriptions.at(-1));
+restarted.publish('agent.state', { agentId: 'agent', status: 'working' });
+assert.deepEqual(delivered.slice(-2).map((m) => m.epoch), ['two', 'two']);
+console.log('app event stream tests: passed');

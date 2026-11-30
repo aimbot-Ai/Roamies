@@ -285,10 +285,11 @@ mod imp {
                     continue;
                 };
                 match value.get("type").and_then(|v| v.as_str()).unwrap_or("") {
-                    "host" => {
+                    "host" | "app_message" => {
                         let msg = value.get("msg").cloned().unwrap_or(serde_json::Value::Null);
+                        let callback = if value["type"] == "app_message" { "__griffinAppEvent" } else { "__roamieHost" };
                         let js = format!(
-                            "window.__roamieHost&&window.__roamieHost({})",
+                            "window.{callback}?.({})",
                             serde_json::to_string(&msg).unwrap_or_else(|_| "null".into())
                         );
                         let _ = web3.evaluate_javascript(
