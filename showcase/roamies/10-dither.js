@@ -23,6 +23,7 @@
     label: o.label,
     bg: o.bg ?? `rgb(${o.pal[0].join(',')})`,
     create(env) {
+      const body = o.body !== false;
       const { clamp, rand } = Roamie;
       const S = (n) => Roamie.sfx?.play(n);
       const PAL = o.pal, L = PAL.length - 1;
@@ -238,7 +239,7 @@
         }
       };
 
-      // Cursor form: a classic arrow pointer of LED dots (o = dark outline, # = lit) with a small face.
+      // Cursor form: a classic arrow pointer of LED dots (o = dark outline, # = lit).
       const ARROW = [
         'o', 'oo', 'o#o', 'o##o', 'o###o', 'o####o', 'o#####o', 'o######o', 'o#######o',
         'o#####ooo', 'o##o##o', 'o#oo##o', 'oo  o##o', '    o##o', '     oo',
@@ -270,23 +271,6 @@
             put(gx0 + c, gy0 + r, clamp(Math.floor(v * L + th(gx0 + c, gy0 + r) * 0.9), 2, L));
           }
         });
-        // Face: two dot eyes in the wide part of the arrow, and a one-dot mouth. Solid cells (no LED gap) so the
-        // glow can't wash them out at this size.
-        const ink = (x, y) => setPx(x, y, PAL[0], 255, true);
-        const lx = face.lookX > 0.5 ? 1 : 0, ly = face.lookY > 0.6 ? 1 : 0;
-        for (const ec of [2, 4]) {
-          const ex = gx0 + ec + lx, ey = gy0 + 6 + ly;
-          if (face.dizzy > 0.5) ink(ex, ey + ((Math.floor(t * 8) + ec) & 1));
-          else if (face.happy > 0.5) ink(ex, ey);
-          else if (face.open < 0.35) ink(ex, ey + 1);
-          else { ink(ex, ey); ink(ex, ey + 1); }
-        }
-        const mode = pose?.mouth ?? (act && { hype: 'shout', remind: 'o', upset: 'frown', motivate: 'grin' }[act.name]);
-        const mx = gx0 + 3 + lx, my = gy0 + 9;
-        if (mode === 'shout' || mode === 'talk2') { ink(mx, my); ink(mx + 1, my); }
-        else if (mode === 'talk1' || mode === 'o' || mode === 'flat') ink(mx, my);
-        else if (mode === 'frown') { ink(mx - 1, my); ink(mx, my - 1); ink(mx + 1, my); }
-        else if (mode === 'grin' || face.happy > 0.5) { ink(mx - 1, my - 1); ink(mx, my); ink(mx + 1, my - 1); }
       };
 
       // ---------- presence performances ----------
@@ -581,6 +565,7 @@
 
       const self = {
         mover: m, face, agent: plug?.api, appear, vanish,
+        bodyHidden: !body,
         get hidden() { return pres.state === 'hidden' || pres.state === 'out'; },
         // Fully gone (not even leaving): nothing of it is drawn.
         get gone() { return pres.state === 'hidden'; },
@@ -772,9 +757,10 @@
               : (gx, gy) => { const v = 0.5 * th(gx, gy) + 0.5 * clamp(((gy + 0.5) * P - top) / H2, 0, 1); return v < e ? 0 : v < e + 0.12 ? 2 : 1; };
           }
           if ((form === 'cursor' || look !== 'classic') && !clear) for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) setPx(gx, gy, PAL[0]);
-          if (look !== 'classic') drawLook(bx, by, env);
-          else if (form === 'cursor') drawCursor(bx, by, shX, shY, shK);
-          else for (let gy = gy0; gy < gy1; gy++) {
+          if (body && look !== 'classic') drawLook(bx, by, env);
+          else if (form === 'cursor') {
+            if (body || plug?.ghost?.()) drawCursor(bx, by, shX, shY, shK);
+          } else if (body) for (let gy = gy0; gy < gy1; gy++) {
             const y = (gy + 0.5) * P;
             for (let gx = gx0; gx < gx1; gx++) {
               const x = (gx + 0.5) * P;
@@ -813,31 +799,31 @@
               setPx(gx, gy, PAL[v < 0 ? 0 : clamp(Math.floor(v * L + th(gx, gy)), 0, L)]);
             }
           }
-          if (ant) {
+          if (body && ant) {
             for (let i = 1; i < ant.length - 1; i++) line(ant[i - 1].x, ant[i - 1].y, ant[i].x, ant[i].y, Math.ceil(L / 2));
             if (Math.sin(t * 5) > 0.6) { const tip = ant[ant.length - 1]; put(Math.round(tip.x / P), Math.round(tip.y / P), L); }
           }
-          for (const e of ears) disc(Math.round((e.x - e.s * R * 0.03) / P), Math.round((e.y + R * 0.02) / P), Math.max(1, Math.round((R * 0.13) / P)), Math.max(1, Math.round((R * 0.13) / P)), Math.max(1, L - 2));
+          if (body) for (const e of ears) disc(Math.round((e.x - e.s * R * 0.03) / P), Math.round((e.y + R * 0.02) / P), Math.max(1, Math.round((R * 0.13) / P)), Math.max(1, Math.round((R * 0.13) / P)), Math.max(1, L - 2));
           const cx = Math.round((bx + face.lookX * R * 0.18) / P), cy = Math.round((by - R * 0.1 + face.lookY * R * 0.12) / P);
           const eye = o.eye === 'cyclops' ? eyeCyclops : o.eye === 'visor' ? eyeVisor : eyesPixel;
           const A = act?.name;
           browAt = [];
-          if (form !== 'cursor' && look === 'classic') {
+          if (body && form !== 'cursor' && look === 'classic') {
             const my = eye(cx, cy);
             mouth(cx, my, pose?.mouth ?? (act && { wave: null, hype: 'shout', remind: 'o', upset: 'frown', motivate: 'grin' }[A]));
             const brow = pose ? pose.brow : A === 'upset' ? 'angry' : A === 'motivate' ? 'determined' : A === 'remind' ? 'raised' : null;
             if (brow) for (const b of browAt) drawBrow(b, brow);
           }
           plug?.gridUnder?.(env);
-          drawHands(bx, by);
+          if (body) drawHands(bx, by);
           mask = null;
-          for (const q of parts) {
+          if (body) for (const q of parts) {
             const gx = Math.round(q.x / P), gy = Math.round(q.y / P);
             if (q.size === 1) disc(gx, gy, q.life > 0.5 ? 1 : 0, q.life > 0.5 ? 1 : 0, q.lvl);
             else if (q.size === 2 && q.life > 0.45) { put(gx, gy, q.lvl); put(gx - 1, gy, q.lvl - 1); put(gx + 1, gy, q.lvl - 1); put(gx, gy - 1, q.lvl - 1); put(gx, gy + 1, q.lvl - 1); }
             else put(gx, gy, q.lvl);
           }
-          if (act && act.a > 0.18 && act.a < act.dur - 0.15 && !plug?.calm?.()) {
+          if (body && act && act.a > 0.18 && act.a < act.dur - 0.15 && !plug?.calm?.()) {
             const icon = { wave: 'heart', hype: 'bolt', remind: act.a % 1.2 < 0.6 ? 'excl' : 'clock', upset: 'anger', motivate: 'flame' }[A];
             const side = A === 'remind' && hands[0].x > hands[1].x - R ? -1 : 1;
             const sf = env.safe ?? {}, top = Math.ceil(((sf.top ?? 0) + R * 0.9) / P);
@@ -859,11 +845,11 @@
               Math.min(gw, Math.ceil((dx1 + 1 + a - tox) / a) * a + tox), Math.min(gh, Math.ceil((dy1 + 1 + a - toy) / a) * a + toy)];
           }
           // What the plugin draws off the grid (glass bubbles, tags, cards) widens the patch to cover it, glow and all.
-          const ext = clear && rect ? plug?.extent?.() : null;
+          const ext = clear ? plug?.extent?.() : null;
           if (ext) {
             const a = Math.ceil(20 / P);
-            rect = [Math.max(0, Math.min(rect[0], Math.floor(ext[0] / P) - a)), Math.max(0, Math.min(rect[1], Math.floor(ext[1] / P) - a)),
-              Math.min(gw, Math.max(rect[2], Math.ceil(ext[2] / P) + a)), Math.min(gh, Math.max(rect[3], Math.ceil(ext[3] / P) + a))];
+            rect = [clamp(Math.min(rect?.[0] ?? gw, Math.floor(ext[0] / P) - a), 0, gw), clamp(Math.min(rect?.[1] ?? gh, Math.floor(ext[1] / P) - a), 0, gh),
+              clamp(Math.max(rect?.[2] ?? 0, Math.ceil(ext[2] / P) + a), 0, gw), clamp(Math.max(rect?.[3] ?? 0, Math.ceil(ext[3] / P) + a), 0, gh)];
           }
           ready = true;
           if (!rect) return null;
@@ -898,7 +884,7 @@
           // Snapped to whole screen pixels: a part-pixel shift resamples the dots unevenly, so they'd shimmer.
           const dpr = env.dpr || 1;
           if (glide) ctx.translate(Math.round((bx - Math.round(bx / P) * P) * dpr) / dpr, Math.round((by - Math.round(by / P) * P) * dpr) / dpr);
-          const crt = crtXform(), mx = morphXform();
+          const crt = body || plug?.ghost?.() ? crtXform() : null, mx = morphXform();
           if (crt) {
             ctx.save();
             ctx.translate(bx, by); ctx.scale(Math.max(crt.sx, 0.0001), crt.sy); ctx.translate(-bx, -by);

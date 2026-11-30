@@ -324,7 +324,7 @@
       const B = R.buddy;
       if (!B) return;
       if (B.onEvent !== onBuddy) B.onEvent = onBuddy;
-      const ok = B.available() && k.form === 'cursor' && k.presence === 'shown' && !!m.drive && !pen.held && !station.moving
+      const ok = k.o.body !== false && B.available() && k.form === 'cursor' && k.presence === 'shown' && !!m.drive && !pen.held && !station.moving
         && !!self.quiet?.() && !!k.calmBody?.();
       nat.ok = ok ? nat.ok + dt : 0;
       if (!ok) {
@@ -1221,7 +1221,7 @@
         if (popping) { if (presence.ptr) follow(env, dt); else { m.drive = null; fol.on = false; } }
         const onStage = stage();
         if (presence.auto) {
-          const hover = env.mouse?.active && Math.hypot(env.mouse.x - m.x, env.mouse.y - m.y) < k.R * 1.5;
+          const hover = k.o.body !== false && env.mouse?.active && Math.hypot(env.mouse.x - m.x, env.mouse.y - m.y) < k.R * 1.5;
           // A turn in progress (#83) and a voice still talking both count: an answer moved onto the card has no bubble
           // left to keep it here, and leaving mid-sentence left nothing on screen to stop it with.
           const busyNow = b || dying.length || tool || pen.held || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing();
