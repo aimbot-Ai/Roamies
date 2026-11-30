@@ -1132,7 +1132,8 @@
   // ---------------------------------------------------------------- render
   const PANES = { home, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, about: aboutPage, whatsnew: whatsNewPage };
   // Pages by tab name, in a Map so no name can reach an object's built-in methods.
-  const PAGES = new Map(Object.entries(PANES));
+  const SHOW_CHARACTER_PICKERS = false;
+  const PAGES = new Map(Object.entries(PANES).filter(([id]) => SHOW_CHARACTER_PICKERS || id !== 'appearance'));
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
@@ -1184,12 +1185,13 @@
   }
 
   // ---------------------------------------------------------------- sidebar and keys
-  const TABS = Object.keys(PANES);
+  const TABS = [...PAGES.keys()];
   const navi = (t) => $(`nav-${t}`);
+  navi('appearance').closest('li').hidden = !SHOW_CHARACTER_PICKERS;
   function show(name, focus = false) {
     // Pages that became Abilities tabs (and Memory's old Skills tab) open that tab.
     if (ABILITY_TABS.some(([id]) => id === name)) { ui.tabs.abilities = name; name = 'abilities'; }
-    if (!Object.hasOwn(PANES, name)) name = name === 'settings' ? 'model' : 'home';
+    if (!PAGES.has(name)) name = name === 'settings' ? 'model' : 'home';
     const changed = name !== tab;
     if (!changed && !focus) return;
     tab = name;

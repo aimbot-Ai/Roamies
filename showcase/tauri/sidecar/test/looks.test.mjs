@@ -102,3 +102,16 @@ for (const who of ['anime', 'sarah', 'adrian', 'rita', 'ultren', 'glayos']) {
 // A Fish voice ID the user pasted for a look wins over the look's own (#133), and only through fishVoiceId.
 assert.match(side, /const lookVoice = \(\) => config\.fishVoices\?\.\[config\.look\] \?\? \(LOOKS/);
 assert.match(side, /const id = raw == null \? null : fishVoiceId\(raw\);/);
+
+// The controls can be restored without changing saved appearance or voice settings.
+const panel = src('../../../panel/panel.js');
+assert.match(panel, /const SHOW_CHARACTER_PICKERS = false;/);
+assert.match(panel, /SHOW_CHARACTER_PICKERS \|\| id !== 'appearance'/);
+assert.match(panel, /const TABS = \[\.\.\.PAGES.keys\(\)\]/);
+assert.match(panel, /if \(!PAGES.has\(name\)\)/);
+assert.match(panel, /closest\('li'\).hidden = !SHOW_CHARACTER_PICKERS/);
+assert.match(panel, /speaking: speakingPage, listening: listeningPage/);
+assert.match(guide, /const SHOW_CHARACTER_PICKERS = false;/);
+assert.match(guide, /if \(!SHOW_CHARACTER_PICKERS\) return;\s+\$\('h-0'\)/);
+assert.match(guide, /look.radios\('tts'/);
+assert.match(src('../../../onboarding/index.html'), /id="character-pickers" hidden/);
