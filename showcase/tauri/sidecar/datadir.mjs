@@ -11,6 +11,7 @@ const SKIP = (name) => name === '.DS_Store' || name.endsWith('.tmp') || name ===
 const TMP = /^\.Data-(\d+)\.tmp$/;
 
 export const baseDir = (env = process.env) => env.ROAMIES_DATA_DIR || os.homedir();
+// Keep the existing user data root independent of the Tauri bundle identifier.
 export const roamiesDir = (env = process.env) => path.join(baseDir(env), 'Roamies');
 
 // The old layout: ~/.gg/sidekick and ~/.gg/sidekick.json, or <ROAMIES_DATA_DIR>/sidekick(.json) in tests.

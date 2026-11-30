@@ -9,8 +9,9 @@ import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-datadir-test-'));
 process.env.ROAMIES_DATA_DIR = path.join(TMP, 'import');
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
-const { migrateData, dataPaths, DATA_DIR, CONFIG_PATH, ROAMIES_DIR } = await import('../datadir.mjs');
+const { migrateData, dataPaths, roamiesDir, DATA_DIR, CONFIG_PATH, ROAMIES_DIR } = await import('../datadir.mjs');
 
+assert.equal(roamiesDir({}), path.join(os.homedir(), 'Roamies'), 'the production data root is independent of the app ID');
 assert.equal(ROAMIES_DIR, path.join(TMP, 'import', 'Roamies'), 'ROAMIES_DATA_DIR stands in for the home folder');
 assert.equal(DATA_DIR, path.join(TMP, 'import', 'Roamies', 'Data'));
 assert.equal(CONFIG_PATH, path.join(DATA_DIR, 'settings.json'));

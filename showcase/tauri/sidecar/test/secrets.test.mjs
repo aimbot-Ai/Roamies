@@ -4,6 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSecrets, retryLoad, runInput } from '../secrets.mjs';
 
+const source = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+const id = JSON.parse(source('../../src-tauri/tauri.conf.json')).identifier;
+assert.equal(id, 'com.praxisinc.griffin');
+const hands = source('../../src-tauri/hands/main.swift');
+const shot = source('../../src-tauri/shared/shot.swift');
+assert.match(hands, /let secretService = "com\.kenkai\.roamies"/, 'existing macOS Keychain items keep their service');
+for (const helper of [hands, shot]) {
+  for (const bundle of [id, 'com.kenkai.roamies']) {
+    assert.ok(helper.includes(`bundle == "${bundle}"`), `exclude ${bundle} from native targeting`);
+  }
+}
+
 // macOS: the helper gets the secret on stdin only, never in its arguments.
 {
   const calls = [], kc = new Map();

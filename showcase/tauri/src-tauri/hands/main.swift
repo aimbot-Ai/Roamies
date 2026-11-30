@@ -34,7 +34,8 @@ let me = ProcessInfo.processInfo.processIdentifier
 let myParent = getppid()
 // Never point at Roamies itself (its overlay windows cover every screen).
 func isRoamies(_ pid: pid_t) -> Bool {
-    pid == me || pid == myParent || NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.kenkai.roamies"
+    let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+    return pid == me || pid == myParent || bundle == "com.praxisinc.griffin" || bundle == "com.kenkai.roamies"
 }
 
 // ---------- windows ----------

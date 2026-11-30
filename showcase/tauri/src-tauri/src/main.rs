@@ -1827,7 +1827,8 @@ fn helper_binary(name: &str) -> Option<PathBuf> {
 }
 
 fn log_stdio(name: &str) -> Stdio {
-    std::env::var_os("HOME")
+    std::env::var_os("ROAMIES_DATA_DIR").filter(|dir| !dir.is_empty())
+        .or_else(|| std::env::var_os("HOME"))
         .or_else(|| std::env::var_os("USERPROFILE"))
         .and_then(|h| log_path(std::path::Path::new(&h), name))
         .and_then(|p| {
