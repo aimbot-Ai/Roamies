@@ -15,6 +15,18 @@ assert.equal(pickNotch({ notchScreen: false, pick: 'spread' }), 'drop', 'no notc
 assert.equal(pickNotch({ notchScreen: false, pick: undefined }), 'off');
 assert.equal(pickNotch({ notchScreen: true, pick: 'nonsense' }), 'off');
 
+// The shipped app forces a capsule while retaining the saved preference.
+const sidekick = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+const appMode = sidekick.match(/^const CAPSULE_ONLY = .*;\r?\nconst notchMode = .*;$/m)?.[0];
+assert.ok(appMode);
+for (const notchScreen of [true, false]) {
+  for (const notch of [undefined, 'off', 'drop', 'spread']) {
+    const config = Object.freeze({ notch });
+    const mode = vm.runInNewContext(appMode + '\nnotchMode()', { config, notchScreen, pickNotch });
+    assert.equal(mode, notchScreen && notch === 'spread' ? 'spread' : 'drop');
+  }
+}
+
 // A stand-in DOM: every element answers anything, and covers the box 0..500 x 0..60.
 const noop = () => {};
 const els = [];
