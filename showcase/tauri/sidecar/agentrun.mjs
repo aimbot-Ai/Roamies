@@ -4,6 +4,7 @@
 // in:  {t:'start', agent, model, content} {t:'reply', id, value} {t:'steer', text} {t:'allow', on}
 // out: {t:'beat'} {t:'tick'} {t:'tool', name} {t:'turn', usage} {t:'plan', text} {t:'ask', id, question} {t:'ask_cancel', id}
 //      {t:'creds', id} {t:'finish', result} {t:'end', ok, error?}
+import { QWEN_PROVIDER, registerQwen, resolveQwen } from './qwen.mjs';
 import { Agent } from '@kenkaiiii/gg-agent';
 import { pointScale, registerRuntimeModels } from '@kenkaiiii/gg-core';
 import { pathToFileURL } from 'node:url';
@@ -100,7 +101,8 @@ async function run({ agent: a, model: md, content }) {
     },
   ];
   leanTools(tools); // short schemas for the model (lean.mjs)
-  if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
+  if (md.provider === QWEN_PROVIDER) registerQwen(resolveQwen());
+  else if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
   const ctl = new AbortController();
   const budget = (md.budget ?? 100_000) * 3.6;
   const common = {

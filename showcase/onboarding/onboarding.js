@@ -363,6 +363,13 @@
   const ai = {
     busy: null, loginId: null, status: '', timer: null, mode: 'signin', key: null, keyBusy: null,
     render() {
+      if (state?.qwen) {
+        $('ai-lead').textContent = state.qwen.error ?? (state.qwen.mode === 'mock'
+          ? 'Qwen mock mode is ready. You can connect a Qwen endpoint later.' : 'Qwen live mode is configured.');
+        for (const id of ['providers', 'key-providers', 'key-toggle', 'key-form']) $(id).hidden = true;
+        nav();
+        return;
+      }
       $('ai-lead').textContent = ai.mode === 'key' ? 'Pick where your key is from, then paste it.' : "Sign in with an AI account you have. Using GG Coder? You're already in.";
       $('providers').hidden = ai.mode !== 'signin';
       $('key-providers').hidden = ai.mode !== 'key';

@@ -612,6 +612,10 @@
     return el('div', { className: 'effort' }, el('p', { className: 'sub', textContent: 'Effort' }), range, ticks, hint ? effortHint() : null);
   }
   function modelPage() {
+    if (state.qwen) return [group('Qwen', state.qwen.error ?? (state.qwen.mode === 'mock'
+      ? 'Mock mode is active. Configure a Qwen endpoint to enable live replies.'
+      : 'Live mode uses the configured Qwen endpoint.'), null,
+      toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))];
     const on = state.providers.filter((p) => p.on);
     const model = state.model ? `${state.model.provider}:${state.model.id}` : '';
     const select = on.length ? el('span', { className: 'px field select' },

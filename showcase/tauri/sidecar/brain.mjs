@@ -5,6 +5,7 @@ import { Agent } from '@kenkaiiii/gg-agent';
 import { REDACTION_MARKER, environmentSecrets, redactText } from '@kenkaiiii/gg-ai';
 import { getLowestThinkingLevel, getModel, getSummaryModel } from '@kenkaiiii/gg-core';
 import { ClaudeCodeAgent } from './claudecode.mjs';
+import { QWEN_PROVIDER } from './qwen.mjs';
 import { agentEvents } from './agentstream.mjs';
 
 const TIMEOUT_MS = 120_000;
@@ -12,6 +13,7 @@ const TIER = { low: 0, medium: 1, high: 2 };
 
 /** gg-core's summary model, unless the current one is already cheaper (Haiku is cheaper than Sonnet). */
 export function summaryModelFor(provider, model) {
+  if (provider === QWEN_PROVIDER) return model;
   const s = getSummaryModel(provider, model), cur = getModel(model);
   if (!s) return model;
   return cur && TIER[cur.costTier] !== undefined && TIER[s.costTier] !== undefined && TIER[cur.costTier] < TIER[s.costTier] ? model : s.id;

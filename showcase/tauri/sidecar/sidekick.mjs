@@ -56,6 +56,7 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
+import { QWEN_PROVIDER, QWEN_MODEL_ID, activeModelProvider, registerQwen, resolveQwen } from './qwen.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
@@ -114,10 +115,13 @@ const OAUTH = {
   // The current sign-in's ID token skips OpenAI's account picker.
   openai: async (cb, signal) => { const previous = await auth.getCredentials(OPENAI_CHATGPT_KEY).catch(() => null); return loginChatGPT(cb, { ...(previous ? { previous } : {}), signal }); },
 };
-const PROVIDER_LABELS = { ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.value, p.label])), local: 'Local models' };
+const qwen = resolveQwen();
+registerQwen(qwen);
+const PROVIDER_LABELS = { qwen: 'Qwen', ...Object.fromEntries(AUTH_PROVIDERS.map((p) => [p.value, p.label])), local: 'Local models' };
 // What a sign-in is called (the product), where the provider's label is the company.
 const SIGNIN_NAMES = { anthropic: 'Claude', openai: 'ChatGPT' };
-const MENU_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
+const UPSTREAM_MODEL_PROVIDERS = ['anthropic', 'openai', ...AUTH_PROVIDERS.map((p) => p.value), 'local'].filter((v, i, a) => a.indexOf(v) === i);
+const MENU_PROVIDERS = [QWEN_PROVIDER, ...UPSTREAM_MODEL_PROVIDERS.filter(activeModelProvider)];
 const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.8-flash' };
 
 // ---------- config ----------
@@ -413,7 +417,7 @@ function refreshCatalogs(only) {
     menu();
   }).catch(() => {});
 }
-const signedIn = new Map();
+const signedIn = new Map([[QWEN_PROVIDER, true]]);
 // Per method, for the guide's cards: Claude and ChatGPT can be signed in, have a key, or both. keyOn is per kind
 // of key (keyCards' ids): Kimi and Xiaomi each take a plan key and a pay-per-token key, saved apart.
 const oauthOn = new Map(), keyOn = new Map(), storedKeys = new Set();
@@ -429,12 +433,12 @@ function refreshAuth({ cached = false } = {}) {
 async function refreshAuthNow() {
   const set = (map, k) => (ok) => { map.set(k, ok); };
   const jobs = [];
-  for (const p of MENU_PROVIDERS) jobs.push(auth.hasProviderAuth(p).catch(() => false).then(set(signedIn, p)));
-  for (const p of Object.keys(OAUTH)) {
+  for (const p of UPSTREAM_MODEL_PROVIDERS.filter(activeModelProvider)) jobs.push(auth.hasProviderAuth(p).catch(() => false).then(set(signedIn, p)));
+  for (const p of Object.keys(OAUTH).filter(activeModelProvider)) {
     const check = p === 'anthropic' ? auth.hasClaudeCodeLogin() : auth.hasCredentials(dualAuthProvider(p)?.oauthKey ?? p);
     jobs.push(check.catch(() => false).then(set(oauthOn, p)));
   }
-  for (const meta of AUTH_PROVIDERS.filter((x) => x.methods?.includes('apikey'))) {
+  for (const meta of AUTH_PROVIDERS.filter((x) => activeModelProvider(x.value) && x.methods?.includes('apikey'))) {
     const kinds = keyKinds(meta);
     for (const [id] of kinds) jobs.push((kinds.length > 1 ? auth.hasCredentials(id) : auth.hasApiKey(id)).catch(() => false).then(set(keyOn, id)));
     for (const k of apiKeyStorageKeys(meta.value)) jobs.push(auth.hasCredentials(k).catch(() => false).then((ok) => { if (ok) storedKeys.add(k); else storedKeys.delete(k); }));
@@ -445,7 +449,7 @@ async function refreshAuthNow() {
 // The local servers: Ollama, LM Studio and the ones the user added. Their models are found when they're connected:
 // those that can see and use tools. local.windows: the context Ollama really serves each model with, measured once
 // it's loaded (until then gg-core may guess 4k). local.status: each connected server's last answer, by id.
-const servers = () => serverList(config.localServers);
+const servers = () => activeModelProvider('local') ? serverList(config.localServers) : [];
 const local = { windows: new Map(), status: new Map(), warned: new Set() };
 async function syncLocal() {
   local.status = await syncServers(auth, servers(), { windows: local.windows }).catch(() => new Map());
@@ -485,6 +489,7 @@ async function connectServer(id) {
 }
 // The Add a server form: saved only once the server answers, with its key (if any) in auth.json.
 async function addServer({ label, baseUrl, key, images }) {
+  if (!activeModelProvider('local')) return;
   const made = newServer(config.localServers, { label, baseUrl, images });
   if (made.error) return panelNote(made.error, true);
   const s = serverList([made.server]).at(-1);
@@ -511,12 +516,17 @@ async function removeServer(id) {
   panelNote(`${s.label} is ${s.custom ? 'removed' : 'disconnected'}.`);
 }
 // Some models run on only one kind of key (Kimi K2.8 Preview on a Kimi Code plan key, MiMo UltraSpeed on API Credits).
-const canRun = (p, id) => !!signedIn.get(p) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
+const canRun = (p, id) => activeModelProvider(p) && id === QWEN_MODEL_ID || !!signedIn.get(p) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
 const runnable = (p) => getModelsForProvider(p).filter((m) => canRun(p, m.id));
 // Subagents may run on a model that can't see images: they work from a written brief, and pictures are left out.
 const canRunText = (p, id) => !!signedIn.get(p) && getModelsForProvider(p).some((m) => m.id === id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
 const textOnly = (p) => getModelsForProvider(p).filter((m) => !seesImages(p, m.id) && canRunText(p, m.id));
 function ensureModel() {
+  if (activeModelProvider(QWEN_PROVIDER)) {
+    config.provider = QWEN_PROVIDER;
+    config.model = QWEN_MODEL_ID;
+    return true;
+  }
   if (config.provider && getModel(config.model) && canRun(config.provider, config.model)) return true;
   // A local model stays picked while its server is closed; the request says to open it.
   if (config.provider === 'local' && parseLocalModelId(config.model ?? '') && signedIn.get('local')) return true;
@@ -637,7 +647,11 @@ function noteTool(name) {
   if (routed) armRestore();
 }
 // Which of the provider's stored credentials this model uses (gemini-api, kimi-code, the ChatGPT plan before an OpenAI key…).
-const credsFor = (provider = config.provider, model = config.model) => auth.resolveCredentials(provider, { storageKeys: getAuthStorageKeys(provider, model) });
+const credsFor = async (provider = config.provider, model = config.model) => {
+  if (provider === QWEN_PROVIDER) return { accessToken: 'local' };
+  if (!activeModelProvider(provider)) throw new Error('This model provider is inactive.');
+  return auth.resolveCredentials(provider, { storageKeys: getAuthStorageKeys(provider, model) });
+};
 
 const userName = (() => {
   try {
@@ -963,7 +977,7 @@ async function agentModel(override) {
   const h = hybridActive() ? pickHeavy(['agents'], config.heavy, runnableSpec) : null;
   const gp = given ? parseSpec(given.spec) : null;
   // Their own words win: a model they named this turn beats the one picked for the specialist.
-  const want = named ? pickOf(named.provider, named.model, null) : turnNamed ?? (gp ? pickOf(gp.provider, gp.model, given.slot) : null) ?? (h ? pickOf(h.provider, h.model, 'agents') : null);
+  const want = named ? pickOf(named.provider, named.model, null) : turnNamed ?? (gp && crewSpec(gp.provider, gp.model) ? pickOf(gp.provider, gp.model, given.slot) : null) ?? (h ? pickOf(h.provider, h.model, 'agents') : null);
   // The first model in line that can actually start: one whose route fails (Claude Code missing, say) is skipped, so a
   // background agent still starts on the next model instead of failing the launch.
   const order = [want, ...chainOrder()];
@@ -1760,6 +1774,7 @@ function cancelLogin(id) {
 }
 async function oauthLogin(provider, id = `l${++loginSeq}`) {
   cancelLogin();
+  if (!activeModelProvider(provider)) return;
   const run = { id, provider, controller: new AbortController() };
   loginRun = run; loggingIn = provider; loginStatus = ''; menu();
   const live = () => loginRun === run;
@@ -1815,6 +1830,7 @@ async function oauthLogin(provider, id = `l${++loginSeq}`) {
 // `id`: a provider, or one kind of its key ('kimi-code' vs 'moonshot', as keyKinds lists them).
 async function apiKeyLogin(id, given) {
   const provider = storageKeyProvider(id);
+  if (!activeModelProvider(provider)) return;
   const meta = AUTH_PROVIDERS.find((p) => p.value === provider);
   if (!meta?.methods?.includes('apikey')) return;
   const variant = meta.apiKeyVariants?.find((v) => v.key === id) ?? (id === provider ? meta.apiKeyVariants?.[0] : null);
@@ -1834,7 +1850,7 @@ async function apiKeyLogin(id, given) {
 
 // Removes a provider from Roamies: its sign-in and every kind of key it has saved (or Ollama's connection).
 async function signOut(provider) {
-  if (!MENU_PROVIDERS.includes(provider)) return;
+  if (!UPSTREAM_MODEL_PROVIDERS.includes(provider) || !activeModelProvider(provider)) return;
   const label = PROVIDER_LABELS[provider] ?? provider;
   if (loggingIn === provider) cancelLogin();
   try {
@@ -2363,6 +2379,7 @@ function panelState() {
     writeKeys: HOTKEYS_OK ? { value: keys().write ? sortMods(keys().write).join('+') : 'off',
       pairs: writeChords(process.platform).filter((c) => !samePair(c, keys().talk)).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
     model: current ? { provider: mine.provider, id: mine.model, name: current.name, providerLabel: PROVIDER_LABELS[mine.provider] ?? mine.provider } : null,
+    qwen: { mode: qwen.mode, error: qwen.error },
     providers: MENU_PROVIDERS.map((p) => {
       const meta = AUTH_PROVIDERS.find((x) => x.value === p);
       const on = !!signedIn.get(p);
@@ -2914,8 +2931,9 @@ function obState() {
     // global shortcuts (bind: the commands to bind in the desktop's settings instead) and no Cursor size.
     snap: SNAP_OK, circle: CIRCLE_OK, session: SESSION, bind: HOTKEYS_OK ? null : BIND, sizes: SIZES,
     step: config.onboardStep ?? 0,
-    oauth: signInCards(Object.keys(OAUTH), (id) => oauthOn.get(id), PROVIDER_LABELS),
-    apikey: keyCards(AUTH_PROVIDERS, (id) => keyOn.get(id)),
+    qwen: { mode: qwen.mode, error: qwen.error },
+    oauth: signInCards(Object.keys(OAUTH).filter(activeModelProvider), (id) => oauthOn.get(id), PROVIDER_LABELS),
+    apikey: keyCards(AUTH_PROVIDERS.filter((p) => activeModelProvider(p.value)), (id) => keyOn.get(id)),
     connected: current && signedIn.get(config.provider) ? { provider: PROVIDER_LABELS[config.provider] ?? config.provider, model: current.name } : null,
     keys: keys(),
     actions: config.allowActions,
@@ -3093,6 +3111,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 // each is removed from auth.json, and said once.
 let retired = (async () => {
   const notes = [];
+  if (!UPSTREAM_MODEL_PROVIDERS.some(activeModelProvider)) return notes;
   for (const r of await auth.legacySignIns().catch(() => [])) if (await auth.takeLegacySignIn(r.provider).catch(() => false)) notes.push(r.message);
   return notes;
 })();
@@ -3102,7 +3121,7 @@ await refreshAuth();
 if (oauthOn.get('anthropic')) claudeCode.start();
 // Before ensureModel, so a local model that's picked is still there (and an OpenRouter or OpenCode one).
 if (signedIn.get('local')) await syncLocal();
-await catalogs.load();
+if (CATALOG_PROVIDERS.some(activeModelProvider)) await catalogs.load();
 ensureModel();
 refreshCatalogs();
 // The first request after launch gets a warm Claude Code too.
