@@ -23,6 +23,7 @@ const ctx = {
   addEventListener: noop, setTimeout: noop, clearTimeout: noop, clearInterval: noop, setInterval: (f, ms) => { timers.push([f, ms]); return timers.length; },
   matchMedia: () => ({ matches: false, addEventListener: noop }), requestAnimationFrame: noop, innerWidth: 1512, innerHeight: 982,
 };
+vm.runInNewContext(fs.readFileSync(new URL('../../../roamies/turn-controller.js', import.meta.url), 'utf8'), ctx);
 vm.runInNewContext(fs.readFileSync(new URL('../../../roamies/host.js', import.meta.url), 'utf8'), ctx);
 const hot = () => calls.filter(([c]) => c === 'set_hot').map(([, a]) => a.hot);
 const tick = () => timers.filter(([, ms]) => ms <= 200).forEach(([f]) => f());

@@ -61,6 +61,7 @@ import { createAttachments } from './attachments.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents } from './app-events.mjs';
 import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
+import { createPlayback } from './playback.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
 import { QWEN_PROVIDER, QWEN_MODEL_ID, activeModelProvider, registerQwen, resolveQwen } from './qwen.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
@@ -102,13 +103,14 @@ const approvals = createApprovals({ publish: (kind, payload) => appEvents.publis
 const askSummary = (text) => { const t = redact(String(text ?? '')).replace(/\s+/g, ' ').trim(); return t.length > 1000 ? `${t.slice(0, 999)}…` : t; };
 // Mic and voice levels (0 to 1), to every window. The voice's come from the one window that plays it.
 const meters = createMeters({ emit: appEvents.broadcast });
-let playbackOwner = null;
+const playback = createPlayback();
 const ui = (msg) => {
   const a = msg.kind === 'agents' && msg.e?.agent;
   if (a) appEvents.publish('agent.state', { agentId: a.id, status: a.state });
   if (msg.kind === 'speech') {
     if (msg.stop) { send({ type: 'onboard', msg }); return send({ type: 'ui', msg }); }
     if (guideVoices.has(msg.id)) { if (msg.end) guideVoices.delete(msg.id); return send({ type: 'onboard', msg }); }
+    msg = playback.stamp(msg);
   }
   if (intro && msg.kind === 'agent') return send({ type: 'onboard', msg: { kind: 'chat', e: msg.e } });
   send({ type: 'ui', msg });
@@ -1533,7 +1535,7 @@ const frontWithin = (p) => new Promise((done) => {
 // Auto-listen: the turn whose reply ended on a question, until the overlay says it's been typed out and said.
 let autoTurn = null;
 // Wake word: the voice helper doesn't listen for "Hey Roamies" while a reply runs, until the overlay says it's been
-// typed out and said (reply_said), so Roamies can't wake itself. Let go after a while in case that never comes.
+// typed out and said (reply_presented), so Roamies can't wake itself. Let go after a while in case that never comes.
 let wakeHeld = false, wakeHoldTimer = null;
 function holdWake(on) {
   clearTimeout(wakeHoldTimer); wakeHoldTimer = null;
@@ -1567,8 +1569,9 @@ function endLive(why) {
   ui({ kind: 'live', on: false });
 }
 // The agents' news waits for a quiet moment (desk.tick): nothing running or queued, not listening, the last reply
-// typed out and said (reply_said, or 90 s), no field open, and none of that changing for 1.5 s.
+// typed out and said (reply_presented, or 90 s), no field open, and none of that changing for 1.5 s.
 let voiceBusy = false, saidPending = false, saidCap = null;
+function replySaid() { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); }
 const desk = newsDesk({
   gates: () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn }),
   news: () => agents.news(), markTold: (ids) => agents.markTold(ids), userName,
@@ -1600,6 +1603,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   }
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
+  playback.begin(turnId);
   holdWake(true);
   if (!intro && !text.startsWith('(')) activity.asked(text);
   menu();
@@ -1608,13 +1612,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // "Send an agent to…": the agents' corner hatches one instead of the thought cloud while the brief is written.
   const agentish = !intro && !news && wantsAgent(text);
   turnImage = image;
-  ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
+  ui({ kind: 'agent', e: { type: 'start', turnId, ...(agentish ? { agentish: true } : {}) } });
   let hatching = agentish;
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready.
   const voice = VOICE_ON() ? speech.start() : (speech.stop(), null);
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
+  else if (voice) playback.begin(turnId, voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
   let stalled = false, watch = null, learnAfter = false, rated = false, learn = null;
   try {
@@ -1764,7 +1769,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     autoTurn = listen ? turn : null;
     rated = !stalled && !controller.signal.aborted && !!turnWords && learn.ok + learn.bad > 0;
     const rate = rated && learningOn();
-    ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
+    ui({ kind: 'agent', e: stalled ? { type: 'error', turnId, message: stallMessage(), speech: playback.speech(voice?.id) } : { type: 'done', turnId, speech: playback.speech(voice?.id), ...(listen ? { listen } : {}), ...(rate ? { rate } : {}) } });
     logUsage({ ...use, ms: Date.now() - use.t });
     learnAfter = !config.lite && shouldLearn({ on: config.learnSkills !== false, okTools: learn.ok, errors: learn.bad, aborted: stalled || controller.signal.aborted, system: !turnWords, saved: learn.saved });
     logLine('request_done', { turn, ms: Date.now() - use.t, calls: use.calls, tools: use.tools, in: use.in, cacheRead: use.cacheRead, cacheWrite: use.cacheWrite, out: use.out });
@@ -1785,12 +1790,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         retryNext = { text, image, note, byVoice, listenAfter, news, files, source, info: { text, from: modelName(config.model), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1, fix } };
       }
     }
-    if (retryNext) ui({ kind: 'agent', e: { type: 'done' } });
-    else if (controller.signal.aborted && quiet) ui({ kind: 'agent', e: { type: 'done' } });
+    if (retryNext) ui({ kind: 'agent', e: { type: 'done', turnId } });
+    else if (controller.signal.aborted && quiet) ui({ kind: 'agent', e: { type: 'done', turnId } });
     else {
       const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
       console.error('prompt failed', err);
-      ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
+      ui({ kind: 'agent', e: { type: 'error', turnId, message: msg, speech: playback.speech(voice?.id) } });
     }
   } finally {
     watch?.stop();
@@ -3132,7 +3137,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   }
   // Levels: the mic's only from the shell (no window), the voice's only from the window playing it.
   else if (m.type === 'voice_meter') { if (m.source == null) meters.sample('mic', m.level, m.reset === true); }
-  else if (m.type === 'playback_meter') { if (m.source != null && (m.source === playbackOwner || (onboarding && m.source === 'onboarding'))) meters.sample('voice', m.level, m.reset === true); }
+  else if (m.type === 'playback_meter') { if (playback.owns(m.source) || (onboarding && m.source === 'onboarding')) meters.sample('voice', m.level, m.reset === true); }
   else if (m.type === 'attachment_pick' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) selectionRequests.set(m.source, m.requestId);
   else if (m.type === 'attachment_selected' && typeof m.source === 'string') selectedFiles(m).catch(() => {});
   else if (m.type === 'turn_submit') submitTurn(m.source, m);
@@ -3164,11 +3169,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     answer?.(m.text ?? null, typeof m.text === 'string' && Array.isArray(m.attachmentIds) ? m : undefined);
   }
   else if (m.type === 'ui_ready') {
-    if (typeof m.source === 'string' && playbackOwner !== m.source) { playbackOwner = m.source; meters.sample('voice', 0, true); }
+    // The page that was playing has gone: what it was saying isn't said again, and nothing waits for it.
+    if (playback.ready(m.source, m.pageId)) {
+      autoTurn = null;
+      speech.stop();
+      meters.sample('voice', 0, true);
+      if (!busy && saidPending) replySaid();
+    }
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
     ui({ kind: 'volume', v: volumeNow() / 100 });
     notchUi();
+    // No character on the page (yet): the rest is for it, and comes with its own ui_ready.
+    if (m.character === false) { agents.sync(); return; }
     ui({ kind: 'size', size: sizeNow() });
     ui({ kind: 'look', look: config.look ?? 'classic' });
     if (config.avatarPin) ui({ kind: 'avatar_pin', ...config.avatarPin }); // pinned before a restart: back where they left it
@@ -3187,7 +3200,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     send({ type: 'listen', wait: live.on ? LIVE_WAIT : autoListenOn() ? listenSecs() : 8 });
   }
   else if (m.type === 'feedback') { if (m.good === true) onFeedback('good', '', 'button'); else wrongButton().catch((e) => console.error('feedback', e)); }
-  else if (m.type === 'reply_said') { live.last = Date.now(); if (!busy) { holdWake(false); saidPending = false; clearTimeout(saidCap); stir(); } }
+  else if (m.type === 'reply_presented') { if (!busy && playback.presented(m.source, m)) { live.last = Date.now(); replySaid(); } }
   else if (m.type === 'listen_cancel') { autoTurn = null; endLive('esc'); send({ type: 'listen_cancel' }); } // Esc while the mic is on
   // A link clicked on the research card: web and mail links only.
   else if (m.type === 'open_link') openLink(String(m.url ?? '')).catch((e) => console.error('open_link', e));
