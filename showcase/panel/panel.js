@@ -236,7 +236,7 @@
       : fresh ? ['Up to date', `Roamies ${state.version} is up to date`, 'ghost', true]
       : u.result ? ['Check again', "Couldn't check for updates. Check again", 'ghost', false]
       : ['Check for updates', 'Check for updates', 'ghost', false];
-    b.hidden = false; b.textContent = label; b.disabled = off;
+    b.hidden = !!u.off; b.textContent = label; b.disabled = off;
     b.className = `px btn mini ${kind}`;
     b.setAttribute('aria-label', aria);
     b.title = u.result && !u.result.ok && !v && !u.checking ? u.result.error ?? "Couldn't check for updates." : '';
