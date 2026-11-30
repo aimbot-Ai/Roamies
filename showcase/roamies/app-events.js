@@ -18,6 +18,12 @@
       if (message.requestId !== requestId) return;
       epoch = message.epoch;
       seq = message.throughSeq;
+    } else if (message.type === 'app_ready') {
+      if (message.requestId !== requestId || message.epoch !== epoch) return;
+      if (seq !== message.throughSeq) {
+        if (Date.now() - lastRequest > 300) subscribe();
+        return;
+      }
     } else if (message.type === 'app_event') {
       if (epoch !== message.epoch || message.seq > seq + 1) {
         if (Date.now() - lastRequest > 300) subscribe();
@@ -30,6 +36,16 @@
   };
   window.griffinApp = {
     send,
+    searchChats(query, filters = {}) {
+      const requestId = crypto.randomUUID();
+      send({ ...filters, type: 'chat_search', query, requestId });
+      return requestId;
+    },
+    getChat(nodeId) {
+      const requestId = crypto.randomUUID();
+      send({ type: 'chat_node_get', nodeId, requestId });
+      return requestId;
+    },
     async pickAttachments(requestId = crypto.randomUUID()) {
       await send({ type: 'attachment_pick', requestId });
       if (window.ROAMIE_LINUX === 'wayland' && !window.__TAURI__?.event) await invoke('attachment_pick', {});

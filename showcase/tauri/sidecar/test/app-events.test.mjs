@@ -20,6 +20,15 @@ assert.deepEqual(inbox.get('overlay').slice(1), inbox.get('panel').slice(1));
 assert.equal(inbox.get('gtk-overlay')[0].activeTurn.text, 'hello');
 assert.equal(inbox.get('gtk-overlay')[1].seq, 3);
 
+const replayed = [];
+const bounded = createAppEvents((_, message) => replayed.push(message), { epoch: 'replay', replayCount: 2 });
+for (let i = 0; i < 3; i++) bounded.publish('reply.delta', { text: String(i) }, 'turn');
+bounded.subscribe('panel', { requestId: 'replay', epoch: 'replay', afterSeq: 1 });
+assert.deepEqual(replayed.map((m) => m.seq ?? m.throughSeq), [2, 3, 3]);
+assert.equal(replayed.at(-1).type, 'app_ready');
+bounded.subscribe('panel', { requestId: 'wrap', epoch: 'replay', afterSeq: 0 });
+assert.equal(replayed.at(-1).type, 'app_snapshot');
+
 let now = 0, id = 0, heartbeat;
 const subscriptions = [], delivered = [];
 const window = {

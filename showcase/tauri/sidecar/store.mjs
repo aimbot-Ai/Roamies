@@ -14,10 +14,13 @@ const SESSIONS = path.join(DIR, 'sessions');
 const MEMORY = path.join(DIR, 'memory.json');
 const SESSION_FILE = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
 const KEEP_SESSIONS = 60;
+const sessionListeners = new Set();
+export function onSessionChange(listener) { sessionListeners.add(listener); return () => sessionListeners.delete(listener); }
+const sessionsChanged = () => { for (const listener of sessionListeners) listener(); };
 
 const chains = new Map();
 /** Atomic JSON write. `backup` keeps the previous version as <file>.bak. */
-export function writeJson(file, data, { backup = false } = {}) {
+export function writeJson(file, data, { backup = false, afterWrite } = {}) {
   const run = async () => {
     await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
@@ -30,6 +33,7 @@ export function writeJson(file, data, { backup = false } = {}) {
     }
     if (backup && existsSync(file)) await fs.copyFile(file, `${file}.bak`).catch(() => {});
     await fs.rename(tmp, file);
+    afterWrite?.();
   };
   const next = (chains.get(file) ?? Promise.resolve()).then(run, run);
   chains.set(file, next.catch(() => {}));
@@ -79,7 +83,7 @@ export async function loadLatestSession() {
   return null;
 }
 
-export const saveSession = (s) => (s?.messages.length ? writeJson(path.join(SESSIONS, `${s.id}.json`), s) : Promise.resolve());
+export const saveSession = (s) => (s?.messages.length ? writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: sessionsChanged }) : Promise.resolve());
 
 /** Keeps the newest sessions. Only touches files this module names, in this folder. */
 export async function pruneSessions() {
@@ -89,7 +93,7 @@ export async function pruneSessions() {
   if (!drop.length) return;
   console.error(`[store] pruning ${drop.length} old session(s), keeping ${KEEP_SESSIONS}`);
   for (const n of drop) {
-    await fs.unlink(path.join(SESSIONS, n)).catch(() => {});
+    await fs.unlink(path.join(SESSIONS, n)).then(sessionsChanged, () => {});
     await fs.unlink(path.join(SESSIONS, n.replace(/\.json$/, '.folded.jsonl'))).catch(() => {});
   }
 }
@@ -100,6 +104,7 @@ export async function archiveFolded(id, messages) {
   await fs.mkdir(SESSIONS, { recursive: true, mode: 0o700 });
   const at = Date.now();
   await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
+  sessionsChanged();
 }
 
 // Screenshots stay in memory for the current turn only: never written to disk. The marker says the

@@ -1,17 +1,23 @@
 import { randomUUID } from 'node:crypto';
 
-export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now } = {}) {
+export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now, replayCount = 512, replayBytes = 512 * 1024 } = {}) {
   const subscribers = new Map();
   const agents = new Map();
-  let seq = 0, activeTurn = null;
+  const replay = [];
+  let seq = 0, activeTurn = null, bytes = 0;
 
   function send(source, msg) {
     try { deliver(source, msg); } catch { subscribers.delete(source); }
   }
 
-  function subscribe(source, { requestId }) {
+  function subscribe(source, { requestId, epoch: resumeEpoch, afterSeq }) {
     if (typeof source !== 'string' || typeof requestId !== 'string' || requestId.length > 80) return;
     subscribers.set(source, now());
+    if (resumeEpoch === epoch && Number.isSafeInteger(afterSeq) && afterSeq >= (replay[0]?.event.seq ?? seq + 1) - 1 && afterSeq <= seq) {
+      for (const { event } of replay) if (event.seq > afterSeq) send(source, event);
+      send(source, { type: 'app_ready', requestId, epoch, throughSeq: seq });
+      return;
+    }
     send(source, {
       type: 'app_snapshot', requestId, epoch, throughSeq: seq,
       state: { agents: [...agents.values()] }, activeTurn,
@@ -30,6 +36,10 @@ export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now 
       if (payload.status !== 'removed') agents.set(payload.agentId, payload);
       if (agents.size > 100) agents.delete(agents.keys().next().value);
     }
+    const size = Buffer.byteLength(JSON.stringify(event));
+    replay.push({ event, size });
+    bytes += size;
+    while (replay.length > replayCount || bytes > replayBytes) bytes -= replay.shift().size;
     for (const [source, lastSeen] of subscribers) {
       if (event.at - lastSeen > 60_000) subscribers.delete(source);
       else send(source, event);

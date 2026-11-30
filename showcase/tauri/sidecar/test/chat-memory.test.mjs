@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createChatMemory, loadChatSessions } from '../chat-memory.mjs';
+
+const message = (role, content, extra) => ({ role, content, ...extra });
+const user = (text, extra) => message('user', text, extra);
+const reply = (text) => message('assistant', text);
+const repeated = [user('Search the design notes'), reply('The notes are stored locally')];
+let sessions = [
+  {
+    id: 'legacy', startedAt: 1, lastActiveAt: 8,
+    folded: repeated.map((entry) => ({ ...entry, at: 1000 })),
+    messages: [...repeated, ...repeated, user('Further notes', { griffinTurnId: 'new', griffinAt: 20 }),
+      message('tool', 'private raw arguments'), reply('Public answer')],
+  },
+  { id: 'intro', kind: 'intro', startedAt: 24, messages: [user('Notes from setup')] },
+];
+const memory = createChatMemory(() => sessions);
+assert.deepEqual(await memory.search({ query: '' }), { items: [] });
+const { items } = await memory.search({ query: 'notes' });
+assert.equal(items.length, 3);
+assert.equal(new Set(items.map(({ id }) => id)).size, 3);
+assert.equal(items[0].id, 'new');
+assert.equal(items[0].dateSource, 'turn');
+assert.equal(items.find((item) => item.archivedAt).startedAt, 1);
+assert.deepEqual((await memory.get('new')).turns, [{ role: 'user', text: 'Further notes' }, { role: 'assistant', text: 'Public answer' }]);
+assert.equal((await memory.search({ query: 'notes', from: 10, to: 25 })).items.length, 1);
+const allIds = items.map(({ id }) => id);
+memory.invalidate();
+assert.deepEqual((await memory.search({ query: 'notes' })).items.map(({ id }) => id), allIds);
+
+sessions = [{ id: 'newer', startedAt: 35, lastActiveAt: 36, messages: Array.from({ length: 22 }, (_, i) => user(`Design request ${i}`)) }];
+memory.invalidate();
+assert.equal(await memory.get('new'), null);
+const page = await memory.search({ query: 'design' });
+assert.equal(page.items.length, 20);
+assert.equal((await memory.search({ query: 'design', cursor: page.nextCursor })).items.length, 2);
+memory.invalidate();
+assert.equal((await memory.search({ query: 'design', cursor: page.nextCursor })).errorCode, 'stale_cursor');
+
+// What the app adds around their words (time stamp, notes, screenshot marker) isn't part of a node; system turns aren't nodes.
+sessions = [{ id: 'notes', startedAt: 1, lastActiveAt: 2, messages: [
+  user('[Mon, 30 Nov 2026] Plan the trip\n(They asked for an agent: call send_agent.)', { griffinTurnId: 't', griffinAt: 5, griffinChars: 'Plan the trip'.length }),
+  user([{ type: 'text', text: '[Mon] Look at this' }, { type: 'text', text: '[A screenshot was here and you did see it]' }, { type: 'text', text: 'secret file', attachment: true }]),
+  user('[Mon] (System, not Mike: news about the trip)'), reply('hidden'),
+] }];
+memory.invalidate();
+assert.equal((await memory.get('t')).title, 'Plan the trip');
+assert.deepEqual((await memory.search({ query: 'trip' })).items.map(({ id }) => id), ['t']);
+assert.equal((await memory.search({ query: 'look' })).items[0].title, 'Look at this');
+for (const query of ['send_agent', 'screenshot', 'secret']) assert.equal((await memory.search({ query })).items.length, 0);
+const [a] = (await memory.search({ query: 'trip' })).items;
+assert.equal(a.connections[0].type, 'same_conversation');
+
+// From disk: sessions and archives are read, damaged or foreign files are skipped, and edges never dangle.
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'griffin-memory-'));
+try {
+  assert.deepEqual(await loadChatSessions(dir), []);
+  const at = path.join(dir, 'sessions'), id = '20261130-180000-abcdef';
+  await fs.mkdir(at);
+  await fs.writeFile(path.join(at, `${id}.json`), JSON.stringify({ version: 1, id, startedAt: 1, lastActiveAt: 2, messages: [user('Disk question'), reply('Disk answer')] }));
+  await fs.writeFile(path.join(at, `${id}.folded.jsonl`), `${JSON.stringify({ at: 9, ...user('Archived question') })}\n{"role":"user","cont`);
+  await fs.writeFile(path.join(at, '20261130-180000-broken.json'), '{');
+  await fs.writeFile(path.join(at, 'notes.json'), JSON.stringify({ version: 1, id: 'notes', messages: [user('Foreign question')] }));
+  const disk = createChatMemory(() => loadChatSessions(dir));
+  assert.deepEqual((await disk.search({ query: 'question' })).items.map(({ title }) => title).sort(), ['Archived question', 'Disk question']);
+  // Deleting a session takes its nodes and edges with it, once the store says so.
+  await fs.unlink(path.join(at, `${id}.json`));
+  disk.invalidate();
+  assert.equal((await disk.search({ query: 'question' })).items.length, 0);
+} finally { await fs.rm(dir, { recursive: true, force: true }); }
+
+// The store tells the index after a durable write, and not for one that failed.
+const store = await import('../store.mjs');
+let changes = 0;
+const off = store.onSessionChange(() => { changes++; });
+const saved = { ...store.newSession('qwen', 'griffin-qwen'), messages: repeated };
+await store.saveSession(saved);
+assert.equal(changes, 1);
+await store.archiveFolded(saved.id, repeated);
+assert.equal(changes, 2);
+await store.saveSession({ ...saved, id: 'missing\0name' });
+assert.equal(changes, 2);
+off();
+await store.saveSession(saved);
+assert.equal(changes, 2);
+assert.equal((await loadChatSessions(store.DIR))[0].folded.length, 2);
+console.log('chat memory tests: passed');

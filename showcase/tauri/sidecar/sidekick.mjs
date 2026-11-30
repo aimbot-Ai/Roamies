@@ -26,7 +26,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
-  touchFacts, forDisk, forProvider, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
+  touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
@@ -56,6 +56,7 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
+import { createChatMemory, loadChatSessions } from './chat-memory.mjs';
 import { createAttachments } from './attachments.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents } from './app-events.mjs';
@@ -88,6 +89,8 @@ let intro = null; // the get-to-know-you chat, while it's on
 const guideVoices = new Set();
 // 0 to 100: my voice and sounds (#136). A missing or broken value is full volume, never silence.
 const volumeNow = () => (Number.isFinite(Number(config.volume)) ? Math.max(0, Math.min(100, Math.round(Number(config.volume)))) : 100);
+const chatMemory = createChatMemory(() => loadChatSessions(STORE_DIR));
+onSessionChange(chatMemory.invalidate);
 const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }));
 const ui = (msg) => {
   const a = msg.kind === 'agents' && msg.e?.agent;
@@ -1636,7 +1639,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     };
     const ctl = controller;
     watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
-    for await (const e of agentEvents(agent.prompt(content))) {
+    const events = agent.prompt(content);
+    const input = agent.getMessages().findLast((message) => message.role === 'user');
+    if (share && input) Object.assign(input, { griffinTurnId: turnId, griffinAt: use.t, griffinChars: text.length });
+    for await (const e of agentEvents(events)) {
       watch.event(e);
       if (e.type === 'text_delta') {
         const t = echo.push(e.text);
@@ -3059,6 +3065,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'attachment_pick' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) selectionRequests.set(m.source, m.requestId);
   else if (m.type === 'attachment_selected' && typeof m.source === 'string') selectedFiles(m).catch(() => {});
   else if (m.type === 'turn_submit') submitTurn(m.source, m);
+  else if ((m.type === 'chat_search' || m.type === 'chat_node_get') && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
+    const { source, requestId } = m;
+    const search = m.type === 'chat_search';
+    const type = search ? 'chat_search_result' : 'chat_node_result';
+    const work = search ? chatMemory.search(m) : chatMemory.get(m.nodeId).then((node) => ({ node }));
+    work.then((result) => appEvents.send(source, { type, requestId, ...result }),
+      () => appEvents.send(source, { type, requestId, errorCode: 'memory_unavailable' }));
+  }
   else if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
   else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
