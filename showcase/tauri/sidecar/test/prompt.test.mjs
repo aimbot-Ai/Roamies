@@ -25,7 +25,8 @@ assert.match(textStyle, /A quick fact from the web \(a score, a date, the weathe
 // Regression: "upset" was both a body tag and a voice mood; the reply filter takes [upset] as the body tag wherever it
 // is, so the voice never got it. The voice moods leave out the body tags, and the two are named apart.
 assert.match(side, /Moods: \$\{VOICE_CUES\.emotions\.filter\(\(e\) => !EMOTES\.includes\(e\)\)\.join\(', '\)\}/, 'no voice mood is a body tag');
-assert.match(side, /start your reply with one body tag[^\n]*Most replies need no body tag\./, 'body tags are named as such');
+assert.match(side, /stablePrompt = .*You are \$\{PRODUCT_NAME\}.*on-screen cursor/);
+assert.doesNotMatch(side.slice(side.indexOf('const stablePrompt'), side.indexOf('const litePrompt')), /LOOK_BODY|body tag|one character/);
 assert.match(side, /Most replies want a voice cue somewhere/, 'voice cues are named as such');
 // The app's manual is read on demand, not sent with every request.
 assert.match(side, /call about_roamies and answer from what it says\. Don't invent features or settings it doesn't list\./, 'the prompt sends app questions to about_roamies');

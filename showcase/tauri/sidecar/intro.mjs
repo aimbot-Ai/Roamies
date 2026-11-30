@@ -7,16 +7,16 @@ import { EMOTES } from './reply.mjs';
 export const QUESTIONS = 4;
 const NOTE = '[Getting to know you: a note from the app, not typed by the user]';
 
-// me: the Roamie's own name (its look's: Roamie, JARVIS, Sarah…).
-export const opener = (name, me = 'Roamie') => `Hi ${name}, I'm ${me}! I'm here to help you get things done and keep you on track, whatever you're going for. I'm just curious about you, so I've got four quick questions. What are you working on these days?`;
+// me: the name used in spoken greetings.
+export const opener = (name, me = 'Griffin') => `Hi ${name}, I'm ${me}! I'm here to help you get things done and keep you on track, whatever you're going for. I'm just curious about you, so I've got four quick questions. What are you working on these days?`;
 
-const RULES = (name) => `This is a short, relaxed get-to-know-you chat; ${name} just set you up. Be a curious friend who happens to be a little pixel creature on their screen, not an interviewer or a coach. You want the general shape of their days: what they do, what they're working on or learning, the apps and projects they live in (by name), and ONE real goal in their words (a launch, a number, a deadline, a thing they want to exist; doing their job well is a full answer, never push for a bigger dream). Never assume they run a business. Never ask about their personal life, what's blocking them, how they'll get there, or their name. No tools this chat. Keep it in bubbles: no "- " lines, no dashes of any kind.
+const RULES = (name) => `This is a short, relaxed get-to-know-you chat; ${name} just set you up. Keep it friendly and curious. You want the general shape of their days: what they do, what they're working on or learning, the apps and projects they live in (by name), and ONE real goal in their words (a launch, a number, a deadline, a thing they want to exist; doing their job well is a full answer, never push for a bigger dream). Never assume they run a business. Never ask about their personal life, what's blocking them, how they'll get there, or their name. No tools this chat. Keep it in bubbles: no "- " lines, no dashes of any kind.
 SKIPPING: if they want to skip, stop or get out of this chat (any words, any language), let them: ONE short friendly line with no question in it, and nothing else. Don't argue or ask why.
 REQUESTS: if instead of answering they ask you to do something (open, find, write anything), don't do it now and give no links: say in a few words it's a good one to ask you right after these questions, then ask your question again. A request is not an answer, so save nothing from it.`;
 
 /** The first turn: the model says the fixed opener, so it's part of the conversation. */
 export const openNote = (name, me) => `${NOTE} ${RULES(name)}
-Say EXACTLY this, word for word, nothing before or after: "[wave] ${opener(name, me)}"`;
+Say EXACTLY this, word for word, nothing before or after: "${opener(name, me)}"`;
 
 /** The hidden note that goes with answer `n` (1-based) of QUESTIONS. */
 export function answerNote(n, name) {
@@ -25,7 +25,7 @@ export function answerNote(n, name) {
   if (left >= 2) return `${NOTE} ${n === 1 ? `${RULES(name)}\n` : 'If they want to stop, one short line with no question. '}That was answer ${n} of ${QUESTIONS}. ${ask} ${left - 1} free question${left - 1 === 1 ? '' : 's'} left after this one, then a fixed last one.${n === 2 ? ' If you still don\'t know the concrete thing they\'re going for, this question gets it, warmly ("what\'s the actual thing, though?").' : ''}`;
   if (left === 1) return `${NOTE} If they want to stop, one short line with no question. That was answer ${n} of ${QUESTIONS}. React to it in a few specific words, then ask the fixed last question, framed as the last one ("okay, last one"): have they used AI helpers before, and which (ChatGPT, Claude, Gemini, an AI that does things on the computer, or none yet)? Light and quick, no explaining what they are. Two short sentences at most.`;
   return `${NOTE} That was their LAST answer. Do not ask anything more.
-Wrap up warmly, like a friend ending a good first chat: a few words reacting to what they just said, thank them for telling you about themselves (use ${name}), and one short line naming the thing they talked about most, in THEIR words, as a great place to start. Three short sentences, start with [wave], no promises, no recap, no question.`;
+Wrap up warmly, like a friend ending a good first chat: a few words reacting to what they just said, thank them for telling you about themselves (use ${name}), and one short line naming the thing they talked about most, in THEIR words, as a great place to start. Three short sentences, no promises, no recap, no question.`;
 }
 
 /** A chat turn as the memory pass reads it: the user's words without the app's note (the opener note has none). */
@@ -80,7 +80,7 @@ const GOAL = /\b(goal|want(?:s|ed)? to|aim|aiming|launch|build|grow|finish|reach
 /** The fact that reads most like their goal, or null. */
 export const goalFrom = (facts = []) => facts.map((f) => String(f.text ?? f)).find((t) => GOAL.test(t)) ?? null;
 /** The tour's beats: three tickets and, with a goal, its medal. mac: whether the how-to ticket can use words on screen. */
-export function tourBeats(name, me = 'Roamie', goal = null, { mac = true } = {}) {
+export function tourBeats(name, me = 'Griffin', goal = null, { mac = true } = {}) {
   const ask = (value) => ({ do: 'ask', value });
   const beats = [
     { say: `[warm] Okay ${name}, here's what I can do. Tap one to try it.`, marks: [{ kind: 'ticket', n: 1, title: 'Show you how', text: "Ask how to do something in an app and I'll draw each step right on your screen.", label: 'Try it', action: ask(mac ? 'How do I take a screenshot on this Mac?' : 'How do I change my wallpaper?') }] },
@@ -97,7 +97,7 @@ export function tourBeats(name, me = 'Roamie', goal = null, { mac = true } = {})
 // Hardcoded content (no model call), plain draw beats like the tour above. The last beat only wraps up.
 export const SHOWCASE = ['web', 'graph', 'timeline', 'molecule', 'model', 'list'];
 const savings = (rate) => Array.from({ length: 16 }, (_, i) => [i * 2, Math.round(1000 * (1 + rate) ** (i * 2))]);
-export function showcaseBeats(name, me = 'Roamie') {
+export function showcaseBeats(name, me = 'Griffin') {
   const beats = [
     { say: `[warm] Here's a quick look at what I can do, ${name}. First, I can search the web for you.`, marks: [{ kind: 'card', title: 'web search', heading: 'How tall is Everest?', text: '8,849 metres. China and Nepal agreed on that height together in 2020.', sources: [{ name: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Mount_Everest' }, { name: 'BBC', url: 'https://www.bbc.com/news/world-asia-55218208' }] }] },
     { say: 'I can turn numbers into graphs, like how saving grows.', marks: [{ kind: 'graph', title: '$1,000 over 30 years', x_range: [0, 30], plots: [{ points: savings(0.07), tone: 'accent', label: 'at 7%' }, { points: savings(0), tone: 'amber', label: 'under the bed' }] }] },

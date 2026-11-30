@@ -20,11 +20,13 @@ assert.ok(LITE_BUDGET <= 16_000 && LITE_TURNS <= 8);
 // The prompt: short, says what Lite mode can't do and to say so (with where to switch it off) instead of trying.
 const o = { name: 'JARVIS', body: 'a sleek assistant', user: 'Sam', version: '0.1.41', panel: 'the panel (click my icon)', voice: false };
 const text = liteSystem(o), voice = liteSystem({ ...o, voice: true });
+assert.match(text, /JARVIS 0\.1\.41, Sam's desktop assistant/);
+assert.doesNotMatch(text, /a sleek assistant|lives on/);
 assert.ok(text.length < 3000, `${text.length} chars`);
 assert.match(text, /Lite mode is on/);
 assert.match(text, /can't see or read the screen, click or type in apps, draw/);
 assert.match(text, /don't try it and don't pretend: say .*Lite mode is on.*switching Lite mode off on the Model page in the panel \(click my icon\)/s);
-assert.match(text, /"- " lines: they show on a card/);
+assert.match(text, /"- " lines: they show on an on-screen card/);
 assert.match(voice, /talk out loud.*no markdown/s); assert.doesNotMatch(voice, /\*\*bold\*\*/);
 // The look's own way of talking, else the default.
 assert.match(liteSystem({ ...o, style: 'deadpan and clinical.' }), /Personality: deadpan and clinical\. In your own way/);

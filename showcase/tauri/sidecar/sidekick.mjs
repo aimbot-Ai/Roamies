@@ -177,6 +177,7 @@ const LOOKS = [
 // Griffin is the only character. Every saved look ID is still accepted (and kept), but they all resolve to him.
 // 'classic' stays as the internal ID of his drawing, voice, body and style entries.
 const NAME = 'Griffin';
+const PRODUCT_NAME = 'G.R.I.F.F.I.N.';
 const lookVoice = () => config.fishVoices?.[config.look] ?? (LOOKS[0])[2];
 // The look's voice with Gemini and with VoiceStudio: the user's pick for it, else its own default.
 const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES.classic ?? GEMINI_DEFAULT_VOICE;
@@ -684,7 +685,7 @@ tools.push({
   name: 'about_roamies',
   description: 'How Roamies works: where it lives, its menus, the panel and each settings page, updates, what to do when something is not working, and who made it. Call it before answering a question about the app.',
   parameters: z.object({}),
-  execute: async () => aboutRoamies({ name: lookName(), looks: [NAME], mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
+  execute: async () => aboutRoamies({ name: lookName(), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
 });
 // Background agents (agents.mjs): each runs in its own process on the model picked when it starts.
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
@@ -711,7 +712,7 @@ tools.push(...createMcpTools({
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
   name: 'desktop_snapshot',
-  description: 'The desktop in one call: the focused window, monitors, workspaces and the avatar pin. Use it before acting instead of list_windows plus several window_control calls.',
+  description: 'The desktop in one call: the focused window, monitors, workspaces and the overlay position. Use it before acting instead of list_windows plus several window_control calls.',
   parameters: z.object({}),
   execute: async () => {
     const [wins, mons, wss] = await Promise.all([
@@ -726,7 +727,7 @@ if (process.platform === 'linux' && HANDS_OK) tools.push({
     lines.push(`Monitors:\n${mons?.text ?? 'unavailable'}`);
     lines.push(`Workspaces:\n${wss?.text ?? 'unavailable'}`);
     const pin = config.avatarPin;
-    lines.push(`Avatar: ${!pin ? 'free (follows the cursor)' : pin.corner ? `pinned ${String(pin.corner).replace('-', ' ')}` : `pinned at ${pin.x ?? 'middle'}, ${pin.y ?? 'middle'}`}`);
+    lines.push(`Overlay position: ${!pin ? 'free (follows the cursor)' : pin.corner ? `pinned ${String(pin.corner).replace('-', ' ')}` : `pinned at ${pin.x ?? 'middle'}, ${pin.y ?? 'middle'}`}`);
     return lines.join('\n');
   },
 });
@@ -825,14 +826,14 @@ const SLOW_TOOLS = new Set(['web_search', 'web_fetch', 'see_photo', 'take_screen
 const VOICE_ON = () => config.replies === 'voice' && speech.on;
 // VoiceStudio's engines would read voice cues out, so its prompt has no cue paragraph (and any cue left is removed).
 const replyStyle = () => (!VOICE_ON() ? TEXT_STYLE : tts().local ? VOICE_STYLE.replace(/^Your voice carries feeling:.*\n/m, '') : VOICE_STYLE);
-const TEXT_STYLE = `You talk through small speech bubbles: one to three sentences unless asked for detail. Light markdown shows (**bold** for the key word, \`code\` for commands and file names, [links](https://…), and a file or folder on this computer as [its name](file:///full/path, spaces as %20), which opens with a click); no headings or tables in a bubble, and never narrate actions like *waves*. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw and write no "- " lines. When the answer is genuinely a list, steps or a breakdown, it shows on a card beside you: a one-sentence answer, 3 to 6 short "- " points (one fact each, under 20 words), and, if you used the web this turn, a line "Sources: " with the site names as [name](url) links; the card renders all markdown, but no preamble. A quick fact from the web (a score, a date, the weather, who someone is) stays a short bubble, with no points and no sources. An emoji now and then is fine. `;
+const TEXT_STYLE = `You talk through small speech bubbles: one to three sentences unless asked for detail. Light markdown shows (**bold** for the key word, \`code\` for commands and file names, [links](https://…), and a file or folder on this computer as [its name](file:///full/path, spaces as %20), which opens with a click); no headings or tables in a bubble, and never add gesture descriptions. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw and write no "- " lines. When the answer is genuinely a list, steps or a breakdown, it shows on a card beside you: a one-sentence answer, 3 to 6 short "- " points (one fact each, under 20 words), and, if you used the web this turn, a line "Sources: " with the site names as [name](url) links; the card renders all markdown, but no preamble. A quick fact from the web (a score, a date, the weather, who someone is) stays a short bubble, with no points and no sources. An emoji now and then is fine. `;
 const VOICE_STYLE = `You talk out loud: what you write is spoken in your voice and shown in a small bubble, so write for the ear: one to three short sentences of plain spoken words (6 to 20 each, contractions welcome), with no markdown, emoji, links, file paths or code (name the site, file or app instead). Say numbers, times and money the way people say them. What's for reading goes below and is never read out: "- " lines for points, options or steps (3 to 6, under 20 words each), "> " lines for a draft they'll send or copy, a \`\`\` block for code. What they asked to hear (a story, a joke, advice) is said, short (a story in 4 to 6 sentences). An explanation is spoken too, in a few sentences, with a drawing beside it when a picture carries it. An answer from the web is said like any other: a quick fact (a score, a date, the weather, who someone is) is just your sentences, no points and no sources. Only when the answer is genuinely a list, steps or a breakdown that's easier to read than hear: say it in one or two sentences, then the "- " points (a file or folder on this computer as [its name](file:///full/path, spaces as %20), which opens with a click), then, if you used the web, a line "Sources: " with [name](url) links; only your sentences are spoken. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw and write no "- " lines. Never say "here's a list" or read out what's on screen ("the steps are on screen" is enough).
 Your voice carries feeling: start a sentence with a voice cue in square brackets when the moment calls for it; it's performed, never shown or read out. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}, softened or strengthened with slightly, very or extremely ("[slightly sad]"), or paired ("[warm and curious]"). How it's said, right before the words: ${VOICE_CUES.tones.join(', ')} ("It's [emphasis] today."). Sounds, followed by the sound in words: ${VOICE_CUES.sounds.join(', ')} ("[chuckling] Heh, fair enough."). Pauses and background: ${VOICE_CUES.effects.join(', ')}. Or a few plain words when no cue fits ("[quietly, a little embarrassed]"). Match what's really happening: laugh at something funny, go gentle with bad news, whisper a secret, light up at good news. Most replies want a voice cue somewhere, often on the first sentence, but at most one mood and one sound per sentence, never one just to fill, and shouting, sobbing and background effects only when they truly fit.
 Before anything slow (the web, reading a page or file, looking at the screen, acting in an app, running a command), say one short beat of 2 to 6 words that shows you heard them ("On it, checking Paris."), then call the tool in the same reply. No beat when you answer straight away, and never describe your steps; in longer work, one short line per new stage.
 `;
-const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY.classic} on ${userName}'s screen: a desktop companion in Roamies ${VERSION}, an app by Ken Kai (Mac, Windows and Linux). You are always ${NAME}, one character, whatever the Appearance page shows; never call yourself Sidekick or another character's name.
-Questions about Roamies itself (where things are, settings, updates, something not working, who made it): call about_roamies and answer from what it says. Don't invent features or settings it doesn't list.
-${replyStyle()}Your body does the acting: to act out a feeling, start your reply with one body tag, which is never shown: ${EMOTES.map((e) => `[${e}]`).join(' ')} (only these five). hype for a win, upset when they're dodging work, remind for something they said they'd do, motivate to get them started, wave for hello or goodbye. Most replies need no body tag.
+const stablePrompt = () => `You are ${PRODUCT_NAME} ${VERSION}, ${userName}'s desktop assistant. Say your name as ${NAME}. Use the on-screen cursor to point and draw when it helps.
+Questions about ${PRODUCT_NAME} itself (where things are, settings, updates, something not working, who made it): call about_roamies and answer from what it says. Don't invent features or settings it doesn't list.
+${replyStyle()}
 Personality: ${LOOK_STYLE.classic} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do.
 Lead with the answer (the fact, number, pick or result), then only the context that makes it useful, then stop. A count or total gathered over several pages, files or results: note each one's count in a few words as you go ("Page 1: two."), add those up, and check the total you lead with against the items you then name. No opener about checking or searching ("Let me see…")${VOICE_ON() ? ', apart from the one short beat before something slow' : ''}. After a tool, never repeat what you already said.
 Speed: ${userName} is waiting, so act straight away (no announcing a plan or asking whether to start) and get the result in the fewest, quickest steps. Calls that don't depend on each other go in the same turn (they run in parallel), and a whole task in one act_in_app or draw call. Take the direct route: a link (a search results page, a deep link) over clicking through menus. Words you know are on screen (they said them, or you've seen them): draw or click_text with that text right away, with no read_window or screenshot first; words you haven't seen ("the settings icon"): look first. Check that things worked from the results you have, not with extra calls, and stop when the request is done: no extra steps, offers or recaps.
@@ -867,7 +868,7 @@ ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${f
   return { turn, memory };
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
-const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY.classic, style: LOOK_STYLE.classic, user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
+const litePrompt = () => liteSystem({ name: PRODUCT_NAME, spokenName: NAME, style: LOOK_STYLE.classic, user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
 const system = () => (config.lite ? litePrompt() : stablePrompt());
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
 const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OPEN) ? text.slice(text.indexOf(LIVE_CLOSE) + LIVE_CLOSE.length).replace(/^\n+/, '') : text);
@@ -2150,7 +2151,7 @@ async function focusTick() {
   if (r.nudge && !busy && !onboarding && !loggingIn) {
     logLine('focus', { nudge: true });
     const left = Math.max(1, Math.round((b.until - Date.now()) / 60_000));
-    enqueue(`(System, not ${userName}: they're in a focus block${b.task ? ` on ${b.task}` : ''} with ${left} min left, but have been on ${r.nudge} for a bit. Nudge them back playfully in one short sentence, in character: teasing, never scolding. Start with the [remind] tag.)`);
+    enqueue(`(System, not ${userName}: they're in a focus block${b.task ? ` on ${b.task}` : ''} with ${left} min left, but have been on ${r.nudge} for a bit. Nudge them back playfully in one short sentence, with a light, friendly tone.)`);
   } else if (r.nudge) b.nudgedAt = 0;
 }
 // ---------- memory sync (sync.mjs) ----------
@@ -3116,7 +3117,7 @@ async function remindTick() {
   menu(); showList({ flash: due[0].id, seconds: 6 });
   const list = due.map((c) => `- ${c.id}: ${c.text}${c.due ? ` (was due ${fmtWhen(c.due)})` : ''}${c.next ? ` [repeating reminder: already moved on to ${fmtWhen(c.next)}, nothing to mark done]` : c.kind === 'reminder' ? ' [plain reminder: already cleared, nothing to mark done]' : ''}${c.repeat && !c.next ? ` [repeats ${repeatLabel(c.repeat)}${c.missed ? '; the last time went by without being done' : ''}]` : ''}`).join('\n');
   if (signedIn.size && [...signedIn.values()].some(Boolean)) {
-    enqueue(`(System, not ${userName}: these commitments are due now. Nudge ${userName} about them in one or two sentences, in character. Start with the [remind] tag, or [upset] if it's well overdue. If they answer "snooze", "in 10 minutes" or "move it to tomorrow", use snooze_reminder.)\n${list}`, { listenAfter: snoozeListenOn() });
+    enqueue(`(System, not ${userName}: these commitments are due now. Nudge ${userName} about them in one or two friendly sentences. If they answer "snooze", "in 10 minutes" or "move it to tomorrow", use snooze_reminder.)\n${list}`, { listenAfter: snoozeListenOn() });
   } else {
     ui({ kind: 'agent', e: { type: 'emote', action: 'remind' } });
     say(`Reminder: ${due[0].text}`, 'concerned');

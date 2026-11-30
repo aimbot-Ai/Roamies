@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { QUESTIONS, opener, openNote, answerNote, answerTurn, wantsSkip, endsChat, questionIn, splitTurn, plain, stripNote } from '../intro.mjs';
 
 assert.equal(QUESTIONS, 4);
-assert.match(opener('Ken'), /^Hi Ken, I'm Roamie!.*four quick questions\. What are you working on these days\?$/);
-assert.match(opener('Ken', 'Sarah'), /^Hi Ken, I'm Sarah! /, "each look says its own name");
+assert.match(opener('Ken'), /^Hi Ken, I'm Griffin!.*four quick questions\. What are you working on these days\?$/);
+assert.match(opener('Ken', 'Sarah'), /^Hi Ken, I'm Sarah! /, "the spoken name can be supplied");
 assert.ok(!/[—–]| - /.test(opener('Ken')), 'no dashes in the opener');
-assert.match(openNote('Ken'), /word for word.*"\[wave\] Hi Ken/s);
+assert.match(openNote('Ken'), /word for word.*"Hi Ken, I'm Griffin!/s);
 
 // Answers 1 and 2 get a follow-up question, 3 gets the fixed AI question, 4 wraps up (a memory pass saves the facts).
 assert.match(answerNote(1, 'Ken'), /answer 1 of 4.*ONE easy question.*2 free questions left/s);
@@ -13,7 +13,7 @@ assert.match(answerNote(1, 'Ken'), /relaxed get-to-know-you chat/, 'the rules ri
 assert.match(answerNote(2, 'Ken'), /1 free question left.*actual thing/s);
 assert.match(answerNote(3, 'Ken'), /last one.*AI helpers/s);
 for (let n = 1; n <= QUESTIONS; n++) assert.ok(!/remember_fact|tools? this chat, except/.test(answerNote(n, 'Ken')), `answer ${n}: no fact tool any more`);
-assert.match(answerNote(4, 'Ken'), /LAST answer.*Do not ask anything more.*\[wave\]/s);
+assert.match(answerNote(4, 'Ken'), /LAST answer.*Do not ask anything more.*Wrap up warmly/s);
 // The memory pass reads their words, not the app's notes; the opener note has none.
 assert.equal(stripNote(answerTurn(2, 'Ken', 'I make videos\n\nand courses')), 'I make videos\n\nand courses');
 assert.equal(stripNote(openNote('Ken')), '');
