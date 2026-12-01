@@ -33,6 +33,12 @@ test('Qwen streams chat completions over HTTP, supports cancellation, and report
     const wire = JSON.parse(body);
     requests.push({ url: req.url, auth: req.headers.authorization, wire });
     if (wire.model === 'slow') return;
+    if (wire.model === 'text-only') {
+      res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        error: { message: 'This model does not support image input.' },
+      }));
+      return;
+    }
     if (wire.model === 'bad') { res.writeHead(401).end('private detail'); return; }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     for (const [content, finish_reason] of [['Hello ', null], ['there', 'stop']]) {
@@ -48,7 +54,12 @@ test('Qwen streams chat completions over HTTP, supports cancellation, and report
   for (const key of [undefined, 'fixture-token']) {
     const stream = qwenStream(resolveQwen({ ...env, GRIFFIN_QWEN_API_KEY: key }), options);
     const chunks = [];
-    for await (const event of stream) if (event.type === 'text_delta') chunks.push(event.text);
+    let ends = 0;
+    for await (const event of stream) {
+      if (event.type === 'text_delta') chunks.push(event.text);
+      if (event.type === 'done') ends++;
+    }
+    assert.equal(ends, 1);
     assert.equal(chunks.join(''), 'Hello there');
     const { url, auth, wire } = requests.at(-1);
     assert.equal(url, '/v1/chat/completions');
@@ -58,6 +69,9 @@ test('Qwen streams chat completions over HTTP, supports cancellation, and report
     assert.equal(wire.messages[0].content, 'Hello');
   }
   await assert.rejects(Promise.resolve(qwenStream(resolveQwen({ ...env, GRIFFIN_QWEN_MODEL: 'bad' }), options)), /Qwen endpoint returned HTTP 401/);
+  const textOnly = resolveQwen({ ...env, GRIFFIN_QWEN_MODEL: 'text-only' });
+  const image = { messages: [{ role: 'user', content: [{ type: 'image', mediaType: 'image/png', data: 'aA==' }] }] };
+  await assert.rejects(Promise.resolve(qwenStream(textOnly, image)), /does not support image input/);
   const slow = resolveQwen({ ...env, GRIFFIN_QWEN_MODEL: 'slow' });
   await assert.rejects(Promise.resolve(qwenStream(slow, options, 30)), { name: 'TimeoutError' });
   const stop = new AbortController();
@@ -65,5 +79,3 @@ test('Qwen streams chat completions over HTTP, supports cancellation, and report
   stop.abort();
   await assert.rejects(Promise.resolve(waiting), { name: 'AbortError' });
 });
-
-test('actual Qwen inference and tool calls', { skip: 'deferred until live Qwen is connected' }, () => {});

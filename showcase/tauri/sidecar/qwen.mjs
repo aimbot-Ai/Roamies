@@ -20,6 +20,10 @@ export function resolveQwen(env = process.env) {
   return { mode, baseUrl: url.href.replace(/\/+$/, ''), model, apiKey: env.GRIFFIN_QWEN_API_KEY?.trim() || LOCAL_NO_API_KEY };
 }
 
+const imageInput = (messages) => messages?.some(({ content }) => Array.isArray(content) &&
+  content.some((part) => part.type === 'image'));
+const visionUnavailable = /(?:does not|doesn't|cannot|can't|not) support (?:\w+ ){0,3}(?:vision|images?|image_url|multimodal)|(?:vision|image input|multimodal).{0,60}(?:not supported|unsupported|disabled)|text.only|no vision/i;
+
 export function qwenStream(config, options, timeoutMs = 120_000) {
   const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(options.signal ? [options.signal] : [])]);
   const run = async function* () {
@@ -42,6 +46,9 @@ export function qwenStream(config, options, timeoutMs = 120_000) {
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       const status = Number(error.statusCode);
+      if ([400, 415, 422, 501].includes(status) && imageInput(options.messages) && visionUnavailable.test(error.message)) {
+        throw new Error('This Qwen endpoint does not support image input. Choose a vision-capable model to read images.');
+      }
       throw new Error(Number.isInteger(status) && status >= 400 && status <= 599
         ? `Qwen endpoint returned HTTP ${status}. Check the model, endpoint and credentials.`
         : 'Qwen endpoint request failed. Check that the server is running and supports chat completions.');
