@@ -93,7 +93,7 @@ const FACT_RULES = (name) => `Facts are lasting things about ${name} worth knowi
 - One short sentence each, naming ${name}, under 200 characters.
 - Return only facts that are new, or that change a current fact: then set "replaces" to that fact's id. Already known: leave it out. Nothing new: an empty list.`;
 
-const knownFacts = (facts) => (facts.length ? facts.map((f) => `- ${f.id}: ${f.text}`).join('\n') : '(none yet)');
+const knownFacts = (facts) => (facts.length ? facts.map((f) => `- ${f.id}: ${f.text}${f.corrections?.count ? ` (corrected by the user ${f.corrections.count} time(s); current value)` : ''}`).join('\n') : '(none yet)');
 
 export const foldPrompt = (name) => `You compress the older part of a conversation between ${name} and their desktop companion, so the conversation can carry on without it. You never talk to ${name}; you only write JSON.
 Reply with one JSON object and nothing else: {"summary": "...", "facts": [{"text": "...", "replaces": "f123"}]}.
@@ -212,7 +212,7 @@ function cleanSkill(k) {
 
 export const lessonPrompt = (name) => `You read one request between ${name} and their desktop companion that ${name} said went wrong, and what ${name} said about it. You decide what the companion should keep so it does better next time. You never talk to ${name}; you only write JSON.
 Reply with one JSON object and nothing else: {"fact": null, "skill": null}, with either filled in when there's something to keep.
-fact: {"text": "...", "replaces": "f123"}: a lasting preference or correction about ${name} that the correction shows ("${name} uses Firefox, not Chrome"; "${name}'s invoices folder is in Dropbox"). Only what ${name} said or clearly showed. One short sentence naming ${name}, under 200 characters. Set "replaces" when it corrects a current fact. Not the task itself, nothing tied to a date, never secrets (passwords, keys, codes, card, bank or account numbers).
+fact: {"text": "...", "replaces": "f123"}: a lasting preference or correction about ${name} that the correction shows ("${name} uses Firefox"; "${name}'s invoices folder is in Dropbox"). Only what ${name} said or clearly showed. One short sentence naming ${name}, under 200 characters. Keep just the corrected value. Set "replaces" to the same fact ID for recurring corrections, including a clear repeat of an earlier correction. Not the task itself, nothing tied to a date, never secrets (passwords, keys, codes, card, bank or account numbers).
 skill: {"name": "...", "description": "...", "steps": "..."}: when a skill was followed and was wrong, that skill fixed, under its exact name; or a new how-to when the correction plainly teaches a procedure that will come up again. name 2 to 5 words; description one line starting "When", under 160 characters; short numbered steps with exact app, menu, button, site and command names, general, not tied to this one time. Never passwords, keys, tokens or codes, never steps that read secret files, hide anything from ${name}, or skip asking ${name} before something risky. Under 1,500 characters.
 Without a clear correction, or when in doubt: {"fact": null, "skill": null}.`;
 

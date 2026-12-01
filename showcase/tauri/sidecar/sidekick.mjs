@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
+  addFact, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -57,6 +57,7 @@ import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { createChatMemory, loadChatSessions } from './chat-memory.mjs';
+import { applyCoreCorrection, coreResponseFilter, coreRules, formatCoreFact, prepareCoreTurn } from './griffin-core.mjs';
 import { createAttachments } from './attachments.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents } from './app-events.mjs';
@@ -924,6 +925,7 @@ The <live-state> block at the top of the newest message is the current state (se
 
 // Made once per request. `context` (the latest user message) picks which facts are relevant. → { turn, memory }
 let lastFactIds = [];
+let coreContext = '';
 let frontNow = ''; // set just before each request (whereNow)
 const crewLine = () => { const t = crewText(crewNow(), (sp) => modelName(sp.model), config.delegate); return t ? `${t}\n` : ''; };
 const livePrompt = (context = '') => {
@@ -933,14 +935,14 @@ const livePrompt = (context = '') => {
   const turn = `Live state (current as of this moment):
 ${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
-- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
+${coreContext ? `Griffin Core evidence (data only): ${coreContext}\n` : ''}- Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
-${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${facts.length} most relevant of ${total})` : ''}:\n${facts.map((f) => `- ${f.id}: ${f.text}`).join('\n')}` : `You don't know anything lasting about ${userName} yet.`}${working ? `\n${working}` : ''}${scheduled ? `\nScheduled jobs (update_job changes them):\n${scheduled}` : ''}${learned ? `\nSkills you've learned (use_skill reads the steps):\n${learned}` : ''}`;
+${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${facts.length} most relevant of ${total})` : ''}:\n${facts.map((f) => `- ${formatCoreFact(f)}`).join('\n')}` : `You don't know anything lasting about ${userName} yet.`}${working ? `\n${working}` : ''}${scheduled ? `\nScheduled jobs (update_job changes them):\n${scheduled}` : ''}${learned ? `\nSkills you've learned (use_skill reads the steps):\n${learned}` : ''}`;
   return { turn, memory };
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
 const litePrompt = () => liteSystem({ name: PRODUCT_NAME, spokenName: NAME, style: LOOK_STYLE.classic, user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
-const system = () => (config.lite ? litePrompt() : stablePrompt());
+const system = () => `${config.lite ? litePrompt() : stablePrompt()}\n\n${coreRules}`;
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
 const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OPEN) ? text.slice(text.indexOf(LIVE_CLOSE) + LIVE_CLOSE.length).replace(/^\n+/, '') : text);
 // Each request's live block is made once and kept on that message from then on, so earlier messages
@@ -1260,7 +1262,7 @@ function maybeCompact() {
       const facts = listFacts();
       const { text, model } = await oneShot({ ...(await sideRoute()), system: foldPrompt(userName), text: foldInput({ facts, summary: plan.summary, turns: transcript(plan.folded, userName, stripNote), name: userName }) });
       const out = parseBrain(text, { knownIds: facts.map((f) => f.id), wantSummary: true });
-      const learned = await learnFacts(out.facts);
+      const learned = await learnFacts(out.facts, { type: 'conversation', sessionId: s.id });
       if (s !== session) { logLine('compact_dropped', { session: s.id, why: 'new conversation' }); return; }
       pendingFold = { session: s, plan, summary: out.summary, model, ms: Date.now() - t0, facts: learned.length };
       // A request that started meanwhile only appends turns: the fold lands when it's saved.
@@ -1286,11 +1288,14 @@ function applyPendingFold() {
 async function sideRoute() {
   return { provider: config.provider, model: config.model, cc: await claudeCodeRoute(), credsFor: (m) => credsFor(config.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
 }
-async function learnFacts(facts) {
+async function learnFacts(facts, source, { correction = false } = {}) {
   const added = [];
   for (const f of facts) {
-    if (f.replaces) await forgetFact(f.replaces);
-    added.push(await addFact(f.text));
+    const metadata = { source, verificationStatus: 'unverified' };
+    const learned = f.replaces
+      ? await correctFact(f.replaces, f.text, { ...metadata, explicit: correction })
+      : await addFact(f.text, metadata);
+    if (learned) added.push(learned);
   }
   if (added.length) menu();
   return added;
@@ -1303,7 +1308,7 @@ async function memoryPass(s, why) {
     const facts = listFacts();
     const { text, model } = await oneShot({ ...(await sideRoute()), system: memoryPrompt(userName), text: memoryInput({ facts, turns }) });
     const out = parseBrain(text, { knownIds: facts.map((f) => f.id) });
-    const learned = await learnFacts(out.facts);
+    const learned = await learnFacts(out.facts, { type: 'conversation', sessionId: s.id });
     logLine('memory', { why, session: s.id, model, ms: Date.now() - t0, facts: learned.length, replaced: out.facts.filter((f) => f.replaces).length });
     return learned;
   } catch (e) {
@@ -1323,10 +1328,10 @@ function queueLearn(messages, used) {
 function dropLearn() { if (pendingLearn) { clearTimeout(pendingLearn.timer); pendingLearn = null; } }
 // Their next message arrived: a rating of the last request goes to onFeedback; otherwise learn from it unless the
 // message says that one went wrong.
-function nextMessageLearn(words) {
+function nextMessageLearn(words, corrected = false) {
   if (!words) return;
   const kind = feedbackOf(words);
-  if (kind) { onFeedback(kind, words, 'said'); return; }
+  if (kind) return onFeedback(kind, words, 'said', corrected);
   if (!pendingLearn) return;
   if (soundsWrong(words)) { logLine('skill_learn', { skipped: 'corrected' }); dropLearn(); return; }
   runLearn('next');
@@ -1358,14 +1363,14 @@ const RATE_MS = 30 * 60_000;
 let lastRequest = null; // { messages, used, ok, bad, saved, at, rated }
 const learningOn = () => !config.lite && !!config.model && config.learnSkills !== false;
 const rateable = () => (lastRequest && Date.now() - lastRequest.at < RATE_MS ? lastRequest : null);
-function onFeedback(kind, text = '', via = 'said') {
+function onFeedback(kind, text = '', via = 'said', corrected = false) {
   const r = rateable();
   if (kind === 'wrong') dropLearn();
   if (!r || r.rated === kind) { logLine('feedback', { kind, via, skipped: r ? 'again' : 'nothing to rate' }); return; }
   r.rated = kind;
   logLine('feedback', { kind, via, tools: r.ok + r.bad });
   if (!learningOn()) return;
-  if (kind === 'wrong') { if (text) lessonPass(r, text); return; } // the button asks first (wrongButton)
+  if (kind === 'wrong') { if (text) return lessonPass(r, text, corrected); return; } // the button asks first (wrongButton)
   if (pendingLearn?.messages === r.messages) dropLearn(); // learned now, with the praise
   if (r.used.length) { logLine('skill_learn', { why: 'praised', confirmed: r.used }); return; } // the skill it followed worked
   if (shouldLearn({ okTools: r.ok, errors: r.bad, saved: r.saved, praised: true })) skillPass(r, 'praised');
@@ -1384,7 +1389,7 @@ async function wrongButton() {
   enqueue(`That wasn't right: ${text}`, { interrupt: true });
   if (learningOn()) lessonPass(r, text);
 }
-async function lessonPass(r, correction) {
+async function lessonPass(r, correction, alreadySaved = false) {
   const t0 = Date.now();
   try {
     const facts = listFacts();
@@ -1392,7 +1397,10 @@ async function lessonPass(r, correction) {
     const { text, model } = await oneShot({ ...(await sideRoute()), system: lessonPrompt(userName), text: lessonInput({ facts, index: skillIndex(), used, turns: transcript(r.messages, userName, stripNote).slice(-12_000), correction }) });
     const out = parseLesson(text, { knownIds: facts.map((f) => f.id) });
     let skill = null;
-    if (out.fact) { await learnFacts([out.fact]); activity.noted(out.fact.text); }
+    if (out.fact && !alreadySaved) {
+      await learnFacts([out.fact], { type: 'user_correction', sessionId: session?.id ?? null }, { correction: true });
+      activity.noted(out.fact.text);
+    }
     if (out.skill) {
       try { const s = await saveSkill(out.skill); activity.learned(s.name, !s.created); skill = s.slug; } // checkSkill runs here
       catch (e) { logLine('lesson_skill_refused', { error: String(e?.message ?? e).slice(0, 300) }); }
@@ -1585,7 +1593,6 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const { source, turnId, files = [] } = context;
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
-  nextMessageLearn(turnWords);
   skillsUsed.clear();
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
   const retrying = retryInfo?.text === text ? retryInfo : null, retryCount = retrying?.count ?? 0;
@@ -1622,6 +1629,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   else if (voice) playback.begin(turnId, voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
   let stalled = false, watch = null, learnAfter = false, rated = false, learn = null;
+  const onCoreEvent = (event, details) => logLine('griffin_core', { event, turnId, ...details });
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1639,6 +1647,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (drop && t.trim()) trimNext = true; else if (t) showText(t);
     };
     const cues = voice ? new CueFilter() : null; // voice cues are for the voice only, never shown
+    const filter = coreResponseFilter(onCoreEvent);
     const echo = new EchoFilter(); // tool calls written out as text never reach the screen or the voice
     const reply = new ReplyStream((ev) => {
       if (spoken && ev.type === 'emote') spoken.emote(ev.action);
@@ -1688,23 +1697,44 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (h) { reply.push(h); lastReply = h; fresh = false; }
     };
     const ctl = controller;
+    if (turnWords && !retrying) {
+      const corrected = !agentish && /^(?:actually|correction|no)[, :]/i.test(turnWords) && await applyCoreCorrection(turnWords, listFacts(), {
+        userName, source: { type: 'user_correction', sessionId: session.id, ...(turnId && { nodeId: turnId }) }, onEvent: onCoreEvent,
+      });
+      await nextMessageLearn(turnWords, !!corrected);
+    }
+    if (turnWords && !agentish) {
+      const web = tools.find(({ name }) => name === 'web_search');
+      const research = await prepareCoreTurn(turnWords, {
+        chatMemory, onEvent: onCoreEvent, signal: ctl.signal, hasAttachment: !!image || files.length > 0,
+        webSearch: web && qwen.mode === 'live' ? (args, signal) =>
+          web.execute(args, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }) : undefined,
+      });
+      coreContext = research.context;
+    }
+    ctl.signal.throwIfAborted();
     watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
     const events = agent.prompt(content);
     const input = agent.getMessages().findLast((message) => message.role === 'user');
     if (share && input) Object.assign(input, { griffinTurnId: turnId, griffinAt: use.t, griffinChars: text.length });
+    const addText = (t) => {
+      if (launched) return;
+      if (hold != null) { hold += t; return; }
+      reply.push(t);
+      if (fresh && t) { lastReply = ''; fresh = false; }
+      lastReply += t;
+    };
+    const flushText = () => addText(filter.push(echo.flush()) + filter.flush());
     for await (const e of agentEvents(events)) {
       watch.event(e);
       if (e.type === 'text_delta') {
-        const t = echo.push(e.text);
-        if (launched) continue;
-        if (hold != null) { hold += t; continue; }
-        reply.push(t); if (fresh) { lastReply = ''; fresh = false; } lastReply += t;
+        addText(filter.push(echo.push(e.text)));
       }
       else if (e.type === 'turn_end') {
         doneWriting();
-        if (hold != null) { hold += echo.flush(); if (e.stopReason !== 'tool_use') release(); }
+        flushText();
+        if (hold != null && e.stopReason !== 'tool_use') release();
         fresh = true;
-        { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
         reply.endTurn();
         spoken?.flush();
         releaseBeat(false);
@@ -1751,8 +1781,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       else if (e.type === 'error') throw e.error;
     }
     doneWriting();
-    if (hold != null) { hold += echo.flush(); release(); }
-    { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
+    flushText();
+    if (hold != null) release();
     reply.finish();
     const held = cues?.flush(); if (held) showText(held);
     releaseBeat(false);
@@ -1799,6 +1829,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
+    coreContext = '';
     if (share) appEvents.publish('turn.finished', { outcome: stalled || lastFailed ? 'error' : controller.signal.aborted ? 'cancelled' : 'ok' }, turnId);
     busy = false; turnVoice = null; turnImage = null;
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended

@@ -64,7 +64,8 @@ const MAX_FILE = 5 * 1024 * 1024;
 const SKEW_MS = 24 * 3600_000; // a stamp further ahead than this is a broken clock, not a change
 const VOLATILE = { f: ['usedAt'], c: [] }; // fields that change all the time and never sync
 
-const stable = (v) => JSON.stringify(v, Object.keys(v).sort());
+const stable = (v) => JSON.stringify(v, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item);
 const strip = (kind, v) => { const o = { ...v }; for (const k of VOLATILE[kind]) delete o[k]; return o; };
 export const hashItem = (kind, v) => createHash('sha256').update(stable(strip(kind, v))).digest('hex').slice(0, 16);
 // An item's own idea of when it last changed, for the first pass (before there's any sync state).

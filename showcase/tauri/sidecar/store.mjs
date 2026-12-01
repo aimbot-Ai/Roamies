@@ -533,37 +533,85 @@ export async function applySynced({ commitments, facts }, basis) {
 // ---------- facts (long-term memory about the user) ----------
 
 const FACT_CAP = 150;
-export const listFacts = () => loadMemory().facts.slice();
+const verification = new Set(['verified', 'inferred', 'unverified']);
+function factView(fact) {
+  const history = fact.corrections?.history ?? [];
+  return {
+    ...structuredClone(fact),
+    source: structuredClone(fact.source ?? null),
+    createdAt: fact.createdAt ?? null,
+    updatedAt: fact.updatedAt ?? fact.createdAt ?? null,
+    verificationStatus: verification.has(fact.verificationStatus) ? fact.verificationStatus : 'unverified',
+    corrections: { ...structuredClone(fact.corrections), history: structuredClone(history), count: fact.corrections?.count ?? history.length },
+    relationships: structuredClone(fact.relationships ?? []),
+  };
+}
+export const listFacts = () => loadMemory().facts.map(factView);
 
-/** Saves a fact; a near-duplicate of an existing one replaces it instead of piling up. */
-export async function addFact(text) {
-  const t = String(text).trim().replace(/\s+/g, ' ').slice(0, 240);
-  const key = t.toLowerCase().replace(/[^a-z0-9 ]/g, '');
-  const facts = loadMemory().facts;
-  const same = facts.find((f) => f.text.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key);
-  if (same) { same.updatedAt = Date.now(); await saveMemory(); return same; }
-  const f = { id: newId('f'), text: t, createdAt: Date.now() };
+const factText = (text) => String(text).trim().replace(/\s+/g, ' ').slice(0, 240);
+const factKey = (text) => factText(text).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '');
+
+function factMetadata({ source, verificationStatus, relationships }) {
+  return {
+    ...(source != null && { source: structuredClone(source) }),
+    ...(verification.has(verificationStatus) && { verificationStatus }),
+    ...(Array.isArray(relationships) && { relationships: structuredClone(relationships) }),
+  };
+}
+
+/** Saves a fact, retaining metadata on a duplicate and respecting explicit corrections. */
+export async function addFact(text, metadata = {}) {
+  const t = factText(text), key = factKey(t), facts = loadMemory().facts;
+  const same = facts.find((f) => factKey(f.text) === key);
+  const corrected = facts.find((f) => f.corrections?.history?.some((entry) => factKey(entry.previousText) === key));
+  if (corrected && !same) return factView(corrected);
+  const now = Date.now(), meta = factMetadata(metadata);
+  if (same) {
+    // Learning passes cannot downgrade evidence or replace the provenance of a correction.
+    if (!same.corrections?.count && (same.verificationStatus !== 'verified' || meta.verificationStatus === 'verified')) Object.assign(same, meta);
+    same.updatedAt = now;
+    await saveMemory();
+    return factView(same);
+  }
+  const f = { id: newId('f'), text: t, createdAt: now, updatedAt: now, ...meta };
   facts.push(f);
-  if (facts.length > FACT_CAP) facts.splice(0, facts.length - FACT_CAP); // oldest go first
+  if (facts.length > FACT_CAP) facts.splice(0, facts.length - FACT_CAP);
   await saveMemory();
-  return f;
+  return factView(f);
+}
+
+/** Update in place so relationships pointing at this fact continue to resolve. */
+export async function correctFact(id, text, { explicit = false, ...metadata } = {}) {
+  const fact = loadMemory().facts.find((f) => f.id === id);
+  if (!fact) return null;
+  const t = factText(text), before = factView(fact);
+  if (!explicit && (factKey(fact.text) === factKey(t) ||
+      before.corrections.history.some((entry) => factKey(entry.previousText) === factKey(t)))) return before;
+  const at = Date.now();
+  const entry = { at, previousText: fact.text, text: t, source: metadata.source ?? null };
+  Object.assign(fact, factMetadata(metadata), {
+    text: t, updatedAt: at,
+    corrections: { ...before.corrections, count: before.corrections.count + 1, history: [...before.corrections.history, entry] },
+  });
+  await saveMemory();
+  return factView(fact);
 }
 
 // Picks which facts go into the prompt: the newest few always, then the ones that share words with
 // what's being talked about, then the most recently used. Keeps the prompt small as memory grows.
 const STOP = new Set('the a an and or but to of in on at for with is are was were be it this that my me i you your his her its our their what how when where why can do does just like about from have has had will would should could not no yes so if then than'.split(' '));
-const words = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]{3,}/g)?.filter((w) => !STOP.has(w)) ?? []);
+export const knowledgeWords = (t) => new Set(String(t).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)?.filter((w) => !STOP.has(w)) ?? []);
 export function pickFacts(context = '', limit = 40) {
   const facts = loadMemory().facts;
-  if (facts.length <= limit) return facts.slice();
-  const ctx = words(context), byNew = facts.slice().sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
-  const chosen = new Set(byNew.slice(0, 8).map((f) => f.id));
+  if (facts.length <= limit) return facts.map(factView);
+  const ctx = knowledgeWords(context), byNew = facts.slice().sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
+  const chosen = new Set(byNew.slice(0, Math.min(8, limit)).map((f) => f.id));
   const scored = facts.filter((f) => !chosen.has(f.id)).map((f) => {
-    let hit = 0; for (const w of words(f.text)) if (ctx.has(w)) hit++;
+    let hit = 0; for (const w of knowledgeWords(f.text)) if (ctx.has(w)) hit++;
     return { f, score: hit * 10 + ((f.usedAt ?? f.updatedAt ?? f.createdAt) / 1e12) };
   }).sort((a, b) => b.score - a.score);
   for (const { f } of scored) { if (chosen.size >= limit) break; chosen.add(f.id); }
-  return facts.filter((f) => chosen.has(f.id));
+  return facts.filter((f) => chosen.has(f.id)).map(factView);
 }
 
 /** Marks facts as used (they were in the prompt for a turn), so useful ones stay near the top. */
