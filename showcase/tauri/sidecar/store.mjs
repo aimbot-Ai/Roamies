@@ -16,7 +16,7 @@ const SESSION_FILE = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
 const KEEP_SESSIONS = 60;
 const sessionListeners = new Set();
 export function onSessionChange(listener) { sessionListeners.add(listener); return () => sessionListeners.delete(listener); }
-const sessionsChanged = () => { for (const listener of sessionListeners) listener(); };
+const sessionsChanged = (id) => Promise.all([...sessionListeners].map((listener) => listener(id)));
 
 const chains = new Map();
 /** Atomic JSON write. `backup` keeps the previous version as <file>.bak. A function for `data` is read when its turn to
@@ -34,10 +34,12 @@ export function writeJson(file, data, { backup = false, afterWrite, strict = fal
     }
     if (backup && existsSync(file)) await fs.copyFile(file, `${file}.bak`).catch(() => {});
     await fs.rename(tmp, file);
-    afterWrite?.();
+    await afterWrite?.();
   };
   const next = (chains.get(file) ?? Promise.resolve()).then(run, run);
-  chains.set(file, next.catch(() => {}));
+  const settled = next.catch(() => {});
+  chains.set(file, settled);
+  settled.then(() => { if (chains.get(file) === settled) chains.delete(file); });
   return strict ? next : next.catch((e) => console.error(`[store] write ${path.basename(file)} failed`, e));
 }
 
@@ -92,54 +94,86 @@ function withSessions(run) {
 }
 
 export const saveSession = (s) => (s?.messages.length ? withSessions(() =>
-  writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: sessionsChanged })) : Promise.resolve());
+  writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: () => sessionsChanged(s.id) })) : Promise.resolve());
 
 const ARCHIVE = path.join(SESSIONS, 'archive');
 const foldedName = (name) => name.replace(/\.json$/, '.folded.jsonl');
 const missing = (error) => { if (error.code !== 'ENOENT') throw error; };
 const remove = (file) => fs.unlink(file).catch(missing);
 
-/** Publish each archive by renaming its session after the folded copy is ready. */
-export function pruneSessions({ activeSessions } = {}) {
+const archiveDirs = async (id) => (await fs.readdir(ARCHIVE, { withFileTypes: true })
+  .catch((error) => { missing(error); return []; }))
+  .filter((entry) => entry.isDirectory() && (entry.name === id || entry.name.startsWith(`${id}-`)))
+  .map((entry) => path.join(ARCHIVE, entry.name));
+const removeEmpty = (dir) => fs.rmdir(dir).catch((error) => {
+  if (error.code !== 'ENOTEMPTY') missing(error);
+});
+
+async function removeSessionFiles(dir, name) {
+  await remove(path.join(dir, name));
+  await remove(path.join(dir, foldedName(name)));
+  if (dir !== SESSIONS) await removeEmpty(dir);
+}
+
+/** Publish the session only after the archive's folded turns are durable. */
+export function pruneSessions({ activeSessions, onError = (error) => console.error('[store] session archival failed', error) } = {}) {
   const configured = Number(process.env.GRIFFIN_ACTIVE_SESSIONS || KEEP_SESSIONS);
   const limit = activeSessions ?? configured;
   const keep = Number.isSafeInteger(limit) && limit > 0 ? limit : KEEP_SESSIONS;
   return withSessions(async () => {
     const names = (await fs.readdir(SESSIONS).catch((error) => { missing(error); return []; }))
       .filter((name) => SESSION_FILE.test(name)).sort();
-    const older = names.slice(0, Math.max(0, names.length - keep));
-    if (!older.length) return;
-    await fs.mkdir(ARCHIVE, { recursive: true, mode: 0o700 });
-    for (const name of older) {
-      const dest = await fs.mkdtemp(path.join(ARCHIVE, `${name.slice(0, -5)}-`));
-      const folded = path.join(SESSIONS, foldedName(name));
+    const failed = [];
+    for (const name of names.slice(0, Math.max(0, names.length - keep))) {
+      const id = name.slice(0, -5);
+      const dest = path.join(ARCHIVE, id);
+      const folded = foldedName(name);
       try {
-        await fs.copyFile(folded, path.join(dest, foldedName(name))).catch(missing);
+        const legacy = (await archiveDirs(id)).filter((dir) => dir !== dest);
+        await fs.mkdir(dest, { recursive: true, mode: 0o700 });
+        const lines = [], seen = new Map();
+        for (const dir of [...legacy, dest, SESSIONS]) {
+          const content = await fs.readFile(path.join(dir, folded), 'utf8').catch((error) => { missing(error); return ''; });
+          const counts = new Map();
+          for (const line of content.split('\n').filter(Boolean)) {
+            const count = (counts.get(line) ?? 0) + 1;
+            counts.set(line, count);
+            if (count <= (seen.get(line) ?? 0)) continue;
+            lines.push(line);
+            seen.set(line, count);
+          }
+        }
+        if (lines.length) {
+          const target = path.join(dest, folded);
+          const tmp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
+          try {
+            const fh = await fs.open(tmp, 'wx', 0o600);
+            try { await fh.writeFile(lines.join('\n') + '\n'); await fh.sync(); }
+            finally { await fh.close(); }
+            await fs.rename(tmp, target);
+          } finally { await remove(tmp); }
+        }
         await fs.rename(path.join(SESSIONS, name), path.join(dest, name));
+        await remove(path.join(SESSIONS, folded));
+        for (const dir of legacy) await removeSessionFiles(dir, name);
       } catch (error) {
-        await remove(path.join(dest, foldedName(name)));
-        await fs.rmdir(dest);
-        throw error;
-      }
-      try { await remove(folded); }
-      finally { sessionsChanged(); }
+        failed.push(id);
+        onError(error);
+      } finally { await sessionsChanged(id); }
     }
-  }).catch((error) => console.error('[store] session archival failed', error));
+    return { failed };
+  });
 }
 
 /** Explicit deletion removes every copy of the session and its folded turns. */
 export function deleteSession(id) {
   const name = `${id}.json`;
-  if (!SESSION_FILE.test(name)) return Promise.resolve();
+  if (!SESSION_FILE.test(name)) return Promise.resolve(false);
   return withSessions(async () => {
-    const entries = await fs.readdir(ARCHIVE, { withFileTypes: true }).catch((error) => { missing(error); return []; });
     try {
-      for (const dir of [SESSIONS, ...entries.filter((entry) => entry.isDirectory() && entry.name.startsWith(`${id}-`))
-        .map((entry) => path.join(ARCHIVE, entry.name))]) {
-        await remove(path.join(dir, name));
-        await remove(path.join(dir, foldedName(name)));
-      }
-    } finally { sessionsChanged(); }
+      for (const dir of [SESSIONS, ...await archiveDirs(id)]) await removeSessionFiles(dir, name);
+    } finally { await sessionsChanged(id); }
+    return true;
   });
 }
 
@@ -150,7 +184,7 @@ export function archiveFolded(id, messages) {
     await fs.mkdir(SESSIONS, { recursive: true, mode: 0o700 });
     const at = Date.now();
     await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
-    sessionsChanged();
+    await sessionsChanged(id);
   });
 }
 

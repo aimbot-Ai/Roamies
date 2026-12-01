@@ -56,7 +56,7 @@ import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
-import { createChatMemory, loadChatSessions } from './chat-memory.mjs';
+import { createChatMemory } from './chat-memory.mjs';
 import { applyCoreCorrection, coreResponseFilter, coreRules, formatCoreFact, prepareCoreTurn } from './griffin-core.mjs';
 import { createAttachments } from './attachments.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
@@ -92,8 +92,11 @@ let intro = null; // the get-to-know-you chat, while it's on
 const guideVoices = new Set();
 // 0 to 100: my voice and sounds (#136). A missing or broken value is full volume, never silence.
 const volumeNow = () => (Number.isFinite(Number(config.volume)) ? Math.max(0, Math.min(100, Math.round(Number(config.volume)))) : 100);
-const chatMemory = createChatMemory(() => loadChatSessions(STORE_DIR));
-onSessionChange(chatMemory.invalidate);
+const chatMemory = createChatMemory(null, { dataDir: STORE_DIR });
+onSessionChange((id) => chatMemory.update(id).catch(() => {
+  logLine('chat_index_failed', {});
+  appEvents.publish('memory.index_failed', {});
+}));
 const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }), {
   state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot() }),
 });
@@ -1413,9 +1416,18 @@ async function lessonPass(r, correction, alreadySaved = false) {
 }
 
 /** Starts a clean conversation; the one ending gets a memory pass (`why` names it in the log). */
+function archiveSessions() {
+  const onError = (error) => {
+    const code = /^[A-Z0-9_]+$/.test(error.code ?? '') ? error.code : 'archive_failed';
+    logLine('session_archive_failed', { code });
+    appEvents.publish('memory.archive_failed', { code });
+  };
+  pruneSessions({ onError }).catch(onError);
+}
+
 function freshSession(why) {
   const old = session;
-  session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pendingFold = null; lastInput = null; quizDone = null; lastRequest = null; pruneSessions();
+  session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pendingFold = null; lastInput = null; quizDone = null; lastRequest = null; archiveSessions();
   return why && old?.messages.length ? memoryPass(old, why) : Promise.resolve([]);
 }
 
@@ -1515,7 +1527,7 @@ async function readyAgent() {
     }
     await measureLocal(config.model);
   }
-  if (!session) { session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; pruneSessions(); }
+  if (!session) { session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; archiveSessions(); }
   if (agentStale && agent) { agent = null; }
   agentStale = false;
   let cc;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { writeJson } from './store.mjs';
 import { redact } from './diagnostics.mjs';
 
 const MAX_NODES = 1200;
@@ -17,26 +18,29 @@ const visible = (message) => {
   return redact(Number.isSafeInteger(message.griffinChars) ? words.slice(0, message.griffinChars) : words).trim().slice(0, 16_000);
 };
 
-export async function loadChatSessions(dataDir) {
+async function sessionDirectories(dataDir) {
   const active = path.join(dataDir, 'sessions');
   const archive = path.join(active, 'archive');
-  const sessions = await readSessions(active);
-  let entries;
-  try { entries = await fs.readdir(archive, { withFileTypes: true }); }
-  catch (error) { if (error.code === 'ENOENT') return sessions; throw error; }
-  for (const entry of entries) {
-    if (entry.isDirectory()) sessions.push(...await readSessions(path.join(archive, entry.name)));
-  }
-  return sessions;
+  const entries = await directoryEntries(archive);
+  return [active, ...entries.filter((entry) => entry.isDirectory()).map((entry) => path.join(archive, entry.name))];
 }
 
-async function readSessions(dir) {
+async function directoryEntries(dir) {
+  try { return await fs.readdir(dir, { withFileTypes: true }); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+}
+
+export async function loadChatSessions(dataDir) {
+  return (await Promise.all((await sessionDirectories(dataDir)).map((dir) => readSessions(dir)))).flat();
+}
+
+async function readSessions(dir, only) {
   let entries;
   try { entries = await fs.readdir(dir, { withFileTypes: true }); }
   catch (error) { if (error.code === 'ENOENT') return []; throw error; }
   const sessions = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !/^\d{8}-\d{6}-[a-z0-9]{6}\.json$/.test(entry.name)) continue;
+    if (!entry.isFile() || (only && entry.name !== only) || !/^\d{8}-\d{6}-[a-z0-9]{6}\.json$/.test(entry.name)) continue;
     try {
       const session = JSON.parse(await fs.readFile(path.join(dir, entry.name), 'utf8'));
       if (session?.version !== 1 || session.id !== entry.name.slice(0, -5) || session.kind === 'intro') continue;
@@ -117,12 +121,87 @@ function buildNodes(sessions) {
   return nodes;
 }
 
-export function createChatMemory(load, { activeNodes = Number(process.env.GRIFFIN_ACTIVE_NODES || MAX_NODES) } = {}) {
+const sessionName = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
+const indexVersion = 1;
+const statKey = async (file) => {
+  try {
+    const { size, mtimeMs, ctimeMs } = await fs.stat(file);
+    return [size, mtimeMs, ctimeMs];
+  } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+};
+
+function diskIndex(dataDir) {
+  const root = path.join(dataDir, 'sessions');
+  const cache = path.join(dataDir, 'chat-search-v1');
+  const locations = new Map();
+  const bySession = new Map();
+  const nodes = new Map();
+  let ready = false;
+
+  async function update(name) {
+    const dirs = locations.get(name) ?? [root, path.join(root, 'archive', name.slice(0, -5))];
+    const fingerprint = hash(await Promise.all(dirs.map(async (dir) => [
+      path.relative(root, dir), await statKey(path.join(dir, name)),
+      await statKey(path.join(dir, name.replace(/\.json$/, '.folded.jsonl'))),
+    ])));
+    const file = path.join(cache, name);
+    let record = bySession.get(name);
+    if (!record) {
+      try { record = JSON.parse(await fs.readFile(file, 'utf8')); }
+      catch (error) { if (error.code && error.code !== 'ENOENT') throw error; }
+    }
+    if (record?.version !== indexVersion || record.fingerprint !== fingerprint ||
+        !Array.isArray(record.nodes) || record.checksum !== hash(record.nodes)) {
+      const sessions = (await Promise.all(dirs.map((dir) => readSessions(dir, name)))).flat();
+      const rows = [...new Map(buildNodes(sessions).map((node) => [node.id, node])).values()];
+      record = { version: indexVersion, fingerprint, nodes: rows, checksum: hash(rows) };
+      if (rows.length) await writeJson(file, record, { strict: true });
+      else await fs.unlink(file).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+    }
+    for (const row of bySession.get(name)?.nodes ?? []) nodes.delete(row.id);
+    if (record.nodes.length) bySession.set(name, record);
+    else bySession.delete(name);
+    for (const row of record.nodes) {
+      const { turns, ...summary } = row;
+      nodes.set(row.id, { row, summary, text: turns.map((turn) => turn.text).join('\n').normalize('NFKC').toLowerCase() });
+    }
+  }
+
+  return async (changed) => {
+    if (!ready || changed.has(null)) {
+      locations.clear();
+      for (const dir of await sessionDirectories(dataDir)) {
+        for (const entry of await directoryEntries(dir)) {
+          if (!entry.isFile() || !sessionName.test(entry.name)) continue;
+          const dirs = locations.get(entry.name) ?? [root, path.join(root, 'archive', entry.name.slice(0, -5))];
+          if (!dirs.includes(dir)) dirs.push(dir);
+          locations.set(entry.name, dirs);
+        }
+      }
+      for (const name of new Set([...locations.keys(), ...bySession.keys(), ...(await directoryEntries(cache))
+        .filter((entry) => entry.isFile() && sessionName.test(entry.name)).map((entry) => entry.name)])) await update(name);
+      ready = true;
+    } else {
+      for (const id of changed) if (sessionName.test(`${id}.json`)) await update(`${id}.json`);
+    }
+    return nodes;
+  };
+}
+
+export function createChatMemory(load, { dataDir, activeNodes = Number(process.env.GRIFFIN_ACTIVE_NODES || MAX_NODES) } = {}) {
   const hotLimit = Number.isSafeInteger(activeNodes) && activeNodes > 0 ? activeNodes : MAX_NODES;
-  let revision = 0, current;
-  const invalidate = () => { revision++; current = null; };
+  let revision = 0, current, queued = Promise.resolve();
+  const changed = new Set();
+  const refresh = dataDir && diskIndex(dataDir);
+  const invalidate = (id = null) => { revision++; changed.add(id); current = null; };
   async function index() {
     const rev = revision;
+    if (!current && refresh) {
+      const batch = new Set(changed);
+      changed.clear();
+      current = queued.then(() => refresh(batch)).then((nodes) => ({ diskNodes: nodes }));
+      queued = current.catch(() => { changed.add(null); });
+    }
     current ??= Promise.resolve().then(load).then((sessions) => {
       const nodes = buildNodes(sessions);
       const hot = new Map(nodes.slice(0, hotLimit).map((node) => [node.id, node]));
@@ -139,14 +218,15 @@ export function createChatMemory(load, { activeNodes = Number(process.env.GRIFFI
   async function search({ query, from, to, cursor }) {
     const words = typeof query === 'string' ? termsOf(query.slice(0, 240)) : [];
     if (!words.length) return { items: [] };
-    const { searchable, rev } = await index();
+    const data = await index();
+    const { searchable, rev } = data;
     const token = hash([rev, words, from, to]);
     const offset = cursor == null ? 0 : Number(String(cursor).split('.')[1]);
     if (!Number.isSafeInteger(offset) || offset < 0 || (cursor != null && cursor !== `${token}.${offset}`)) {
       return { items: [], errorCode: 'stale_cursor' };
     }
     const matches = [];
-    for (const { summary: node, text } of searchable.values()) {
+    for (const { summary: node, text } of (searchable ?? data.diskNodes).values()) {
       if (epochMs(from) != null && (node.startedAt ?? -1) < from) continue;
       if (epochMs(to) != null && (node.startedAt ?? Infinity) > to) continue;
       const title = node.title.toLowerCase();
@@ -160,7 +240,8 @@ export function createChatMemory(load, { activeNodes = Number(process.env.GRIFFI
     };
   }
   async function get(id) {
-    const { hot, searchable, rev } = await index();
+    const { hot, searchable, rev, diskNodes } = await index();
+    if (diskNodes) return diskNodes.get(id)?.row ?? null;
     if (hot.has(id)) return hot.get(id);
     const row = searchable.get(id);
     if (!row) return null;
@@ -169,5 +250,5 @@ export function createChatMemory(load, { activeNodes = Number(process.env.GRIFFI
     if (rev !== revision) return get(id);
     return buildNodes(sessions.filter((session) => session.id === sessionId)).find((node) => node.id === id) ?? null;
   }
-  return { search, get, invalidate };
+  return { search, get, invalidate, async update(id) { invalidate(id); await index(); } };
 }
