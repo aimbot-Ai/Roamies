@@ -170,7 +170,7 @@ test('broken entries in a file are left out, and what they held moves to the top
 test('project requests are answered to their own window', async () => {
   const sent = [];
   let reply = { projects: [] };
-  const handle = createProjectIpc({ run: async (op, input) => { if (reply instanceof Error) throw reply; return { ...reply, op, input }; }, send: (source, message) => sent.push({ source, ...message }) });
+  const handle = createProjectIpc({ permitted: (ids) => ids, run: async (op, input) => { if (reply instanceof Error) throw reply; return { ...reply, op, input }; }, send: (source, message) => sent.push({ source, ...message }) });
   assert.equal(handle({ type: 'neural_search' }), false);
   assert.equal(handle({ type: 'toString' }), false);
   for (const bad of [{}, { source: 'panel' }, { source: 'panel', requestId: '' }, { source: 'panel', requestId: 'x'.repeat(81) }, { requestId: 'a' }]) {

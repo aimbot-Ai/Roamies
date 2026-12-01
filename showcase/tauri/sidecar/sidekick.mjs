@@ -63,6 +63,9 @@ import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents, publishCoreEvent } from './app-events.mjs';
 import { coreActivity, toolActivity } from './cognitive-activity.mjs';
 import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
+import { createCentralCore } from './central-core.mjs';
+import { getEntitlements, resolveAccount } from './entitlements.mjs';
+import { noopUsageMeter as usageMeter } from './usage-meter.mjs';
 import { createProjectIpc } from './project-ipc.mjs';
 import { createModeControl, createModeOptions, toolsFor } from './modes.mjs';
 import { createPlayback } from './playback.mjs';
@@ -1024,15 +1027,19 @@ let session = null;
 // The last conversation: it carries on until New conversation (old turns are folded into a summary, not cut off).
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
+const account = resolveAccount();
+const centralCore = createCentralCore({ emit: emitActivity });
 // Chat or work (modes.mjs): the mode a turn started in holds until it ends.
 const openSession = (id) => (id == null ? session : [session, beforeIntro].find((s) => s?.id === id));
 const modes = createModeControl({
   live: openSession, stored: loadSession, save: saveSession, update: updateSession, publish: appEvents.publish,
+  allowed: (mode) => mode !== 'work' || getEntitlements(account).workMode === true,
 });
 configureProjects({ limits: () => config.projects, openSession });
 onProjectChange((change) => appEvents.publish('projects.changed', change));
 const onProjectRequest = createProjectIpc({
   run: async (...request) => { await resumed; return runProject(...request); },
+  permitted: (projectIds, action) => centralCore.accessibleProjects(account, projectIds, action),
   send: appEvents.send, onError: (e) => console.error('projects', e),
 });
 const modeOptions = createModeOptions({ read: () => config.modes });
@@ -1923,6 +1930,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     coreContext = '';
     if (share) appEvents.publish('turn.finished', { outcome: stalled || lastFailed ? 'error' : controller.signal.aborted ? 'cancelled' : 'ok' }, turnId);
     busy = false; turnVoice = null; turnImage = null; turnMode = null;
+    usageMeter.record({ kind: 'turn', at: Date.now(), mode, accountId: account.id });
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
@@ -3298,9 +3306,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }).then(reply, () => reply({ errorCode: 'write_failed' }));
   }
   else if (onProjectRequest(m)) { /* answered there */ }
+  else if (m.type === 'entitlements_get' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
+    appEvents.send(m.source, { type: 'entitlements_get_result', requestId: m.requestId, entitlements: getEntitlements(account), usage: usageMeter.windowStatus(account) });
+  }
   else if (m.type === 'neural_search' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     const reply = (result) => appEvents.send(m.source, { type: 'neural_search_result', requestId: m.requestId, ...result });
     const options = m.search && typeof m.search === 'object' && !Array.isArray(m.search) ? m.search : {};
+    const inProjects = [...(options.projectId ? [options.projectId] : []), ...(Array.isArray(options.projectIds) ? options.projectIds : [])];
+    if (inProjects.length && !centralCore.canAccessProjects(account, inProjects, 'read')) { reply({ items: [], errorCode: 'forbidden' }); return; }
     coreActivity(emitActivity, 'lookup_started', {});
     searchMemory(options).then((result) => {
       const items = result.items ?? [];
