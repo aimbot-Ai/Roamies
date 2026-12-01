@@ -37,6 +37,9 @@ html, body { height: 100%; background: transparent; }
 .ver { flex: none; font: 500 var(--t-small)/1.25 var(--mono); color: var(--ink-3); }
 #head-update { flex: none; margin-inline-start: 2px; white-space: normal; max-width: 148px; }
 #head-update[hidden] { display: none; }
+.fact-edit { display: flex; width: 100%; align-items: center; gap: 6px; }
+.fact-edit .field { flex: 1; min-width: 0; }
+.fact-edit input { width: 100%; }
 .by { margin: 2px 0 0; font-size: var(--t-small); line-height: 1.35; color: var(--ink-3); }
 /* Quit, top right: asks first (the .arm Confirm, like Forget). */
 .head-quit { flex: none; margin-inline-start: auto; font-size: var(--t-small); }

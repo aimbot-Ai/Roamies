@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <title>Welcome to G.R.I.F.F.I.N.</title>
 <link rel="stylesheet" href="onboarding.css">
+<link rel="stylesheet" href="../griffin/interface.css">
 </head>
 <body>
 <div class="drag" id="drag" aria-hidden="true"></div>
 <div class="shell">
   <aside class="stage" aria-hidden="true">
-    <div class="pad"></div>
+    <img class="setup-logo" src="../griffin/assets/precision-ai-complete.png" alt="">
   </aside>
 
   <main class="panel">
@@ -19,8 +20,8 @@
     </header>
 
     <section class="step" id="step-welcome" data-name="Welcome" aria-labelledby="h-0">
-      <h1 id="h-0">Hi, I'm G.R.I.F.F.I.N.</h1>
-      <p class="lead">I can help with your work and point things out on your screen. Setup takes about a minute.</p>
+      <h1 id="h-0">Welcome to G.R.I.F.F.I.N.</h1>
+      <p class="lead">Your Precision AI assistant from Praxis Incorporated. Talk in the Neural Workspace or bring Griffin to your desktop when you need it.</p>
       <div class="px keyrow" id="character-pickers" hidden>
         <div class="kline stack">
           <div><h2 id="look-h">My look</h2><p>Each has its own voice. Change it in Settings.</p></div>
@@ -34,15 +35,21 @@
     </section>
 
     <section class="step" id="step-perms" data-name="Permissions" aria-labelledby="h-1" hidden>
-      <h1 id="h-1">Let me help</h1>
+      <h1 id="h-1">Sensory access and control</h1>
       <p class="lead" id="perm-lead">Only used when you ask me something.</p>
+      <dl class="access-summary">
+        <div><dt>Eyes</dt><dd>Read the screen only when you ask. Screen access does not allow mouse or keyboard control.</dd></div>
+        <div><dt>Ears</dt><dd>Listen on demand. Auto-listen and wake word are optional.</dd></div>
+        <div><dt>Voice</dt><dd>Choose text or spoken replies in the next steps.</dd></div>
+        <div><dt>Computer Control</dt><dd>Separate access for mouse and keyboard actions. Revoke it in Settings or your system privacy settings.</dd></div>
+      </dl>
       <ul class="rows" id="perm-rows" aria-live="polite"></ul>
       <p class="note">When you ask about your screen, screenshots and window text go to the AI you connect. Nothing goes to the developer.</p>
     </section>
 
-    <section class="step" id="step-brain" data-name="Not a chatbot" aria-labelledby="h-brain" hidden>
-      <h1 id="h-brain">I'm not a chatbot</h1>
-      <p class="lead">I see your screen, work in your apps and draw to explain. That takes a sharp AI model.</p>
+    <section class="step" id="step-brain" data-name="Capabilities" aria-labelledby="h-brain" hidden>
+      <h1 id="h-brain">Griffin’s capabilities</h1>
+      <p class="lead">Griffin can read the screen, work in apps with your permission, and draw on the desktop. Model capabilities vary.</p>
       <ul class="rows">
         <li class="px row"><div><h2>I see your screen</h2><p>A weak model misreads it and points at the wrong spot.</p></div></li>
         <li class="px row"><div><h2>I work in your apps</h2><p>Many steps in a row. Small models lose track.</p></div></li>
@@ -55,7 +62,7 @@
     </section>
 
     <section class="step" id="step-ai" data-name="Connect AI" aria-labelledby="h-2" hidden>
-      <h1 id="h-2">Give me a brain</h1>
+      <h1 id="h-2">Connect a model</h1>
       <p class="lead" id="ai-lead">Sign in with an AI account you have. Using GG Coder? You're already in.</p>
       <div class="providers two" id="providers"></div>
       <div class="providers keys" id="key-providers" hidden></div>
@@ -173,6 +180,7 @@
     </section>
 
     <section class="step" id="step-chat" data-name="About you" aria-labelledby="chat-q" hidden>
+      <p class="profile-note">Share what you do, your goals, preferred workflows and why you want to use Griffin. You can edit saved details in Settings under Memory.</p>
       <p class="count" id="chat-count"></p>
       <h1 id="chat-q">Getting to know you</h1>
       <p class="lead chat-lead" id="chat-lead"></p>
@@ -194,18 +202,31 @@
     </section>
     <section class="step" id="step-find" data-name="Find me" aria-labelledby="h-4" hidden>
       <h1 id="h-4">Find me up here</h1>
-      <p class="lead"><span id="find-where">Find settings in your menu bar. Click </span><span class="glyph"><svg class="trayicon" viewBox="0 0 36 36" aria-hidden="true" fill="currentColor"><rect x="30" y="3" width="2" height="2"/><rect x="27" y="6" width="2" height="2"/><rect x="30" y="6" width="2" height="2"/><rect x="33" y="6" width="2" height="2"/><rect x="30" y="9" width="2" height="2"/><rect x="6" y="12" width="2" height="2"/><rect x="9" y="12" width="2" height="2"/><rect x="12" y="12" width="2" height="2"/><rect x="15" y="12" width="2" height="2"/><rect x="3" y="15" width="2" height="2"/><rect x="6" y="15" width="2" height="2"/><rect x="9" y="15" width="2" height="2"/><rect x="12" y="15" width="2" height="2"/><rect x="15" y="15" width="2" height="2"/><rect x="18" y="15" width="2" height="2"/><rect x="0" y="18" width="2" height="2"/><rect x="3" y="18" width="2" height="2"/><rect x="9" y="18" width="2" height="2"/><rect x="12" y="18" width="2" height="2"/><rect x="18" y="18" width="2" height="2"/><rect x="21" y="18" width="2" height="2"/><rect x="0" y="21" width="2" height="2"/><rect x="3" y="21" width="2" height="2"/><rect x="9" y="21" width="2" height="2"/><rect x="12" y="21" width="2" height="2"/><rect x="18" y="21" width="2" height="2"/><rect x="21" y="21" width="2" height="2"/><rect x="0" y="24" width="2" height="2"/><rect x="3" y="24" width="2" height="2"/><rect x="6" y="24" width="2" height="2"/><rect x="9" y="24" width="2" height="2"/><rect x="12" y="24" width="2" height="2"/><rect x="15" y="24" width="2" height="2"/><rect x="18" y="24" width="2" height="2"/><rect x="21" y="24" width="2" height="2"/><rect x="3" y="27" width="2" height="2"/><rect x="6" y="27" width="2" height="2"/><rect x="9" y="27" width="2" height="2"/><rect x="12" y="27" width="2" height="2"/><rect x="15" y="27" width="2" height="2"/><rect x="18" y="27" width="2" height="2"/><rect x="6" y="30" width="2" height="2"/><rect x="9" y="30" width="2" height="2"/><rect x="12" y="30" width="2" height="2"/><rect x="15" y="30" width="2" height="2"/></svg></span><span class="sr-only">the G.R.I.F.F.I.N. icon</span> for chats, settings, sign-ins and this guide.</p>
+      <p class="lead"><span id="find-where">Find settings in your menu bar. Click </span><span class="glyph"><img class="trayicon" src="../griffin/assets/precision-ai-complete.png" alt=""></span><span class="sr-only">the G.R.I.F.F.I.N. icon</span> for chats, settings, sign-ins and this guide.</p>
       <div class="px menubar" id="find-bar" aria-hidden="true">
         <span class="mb-more">^</span>
         <span class="mb-item"></span><span class="mb-item short"></span><span class="mb-item"></span>
-        <span class="mb-me"><svg class="trayicon" viewBox="0 0 36 36" aria-hidden="true" fill="currentColor"><rect x="30" y="3" width="2" height="2"/><rect x="27" y="6" width="2" height="2"/><rect x="30" y="6" width="2" height="2"/><rect x="33" y="6" width="2" height="2"/><rect x="30" y="9" width="2" height="2"/><rect x="6" y="12" width="2" height="2"/><rect x="9" y="12" width="2" height="2"/><rect x="12" y="12" width="2" height="2"/><rect x="15" y="12" width="2" height="2"/><rect x="3" y="15" width="2" height="2"/><rect x="6" y="15" width="2" height="2"/><rect x="9" y="15" width="2" height="2"/><rect x="12" y="15" width="2" height="2"/><rect x="15" y="15" width="2" height="2"/><rect x="18" y="15" width="2" height="2"/><rect x="0" y="18" width="2" height="2"/><rect x="3" y="18" width="2" height="2"/><rect x="9" y="18" width="2" height="2"/><rect x="12" y="18" width="2" height="2"/><rect x="18" y="18" width="2" height="2"/><rect x="21" y="18" width="2" height="2"/><rect x="0" y="21" width="2" height="2"/><rect x="3" y="21" width="2" height="2"/><rect x="9" y="21" width="2" height="2"/><rect x="12" y="21" width="2" height="2"/><rect x="18" y="21" width="2" height="2"/><rect x="21" y="21" width="2" height="2"/><rect x="0" y="24" width="2" height="2"/><rect x="3" y="24" width="2" height="2"/><rect x="6" y="24" width="2" height="2"/><rect x="9" y="24" width="2" height="2"/><rect x="12" y="24" width="2" height="2"/><rect x="15" y="24" width="2" height="2"/><rect x="18" y="24" width="2" height="2"/><rect x="21" y="24" width="2" height="2"/><rect x="3" y="27" width="2" height="2"/><rect x="6" y="27" width="2" height="2"/><rect x="9" y="27" width="2" height="2"/><rect x="12" y="27" width="2" height="2"/><rect x="15" y="27" width="2" height="2"/><rect x="18" y="27" width="2" height="2"/><rect x="6" y="30" width="2" height="2"/><rect x="9" y="30" width="2" height="2"/><rect x="12" y="30" width="2" height="2"/><rect x="15" y="30" width="2" height="2"/></svg></span>
+        <span class="mb-me"><img class="trayicon" src="../griffin/assets/precision-ai-complete.png" alt=""></span>
         <span class="mb-clock">9:41</span>
       </div>
       <p class="tip" id="find-tip" hidden>Don't see me? Click the <b>^</b> arrow next to the clock. To keep me in view, drag my icon onto the taskbar.</p>
       <button class="link" type="button" id="find-show" hidden>Always show my icon</button>
+      <label class="setup-mode">Conversation mode
+        <select id="setup-mode" disabled>
+          <option value="chat">Regular Chat</option>
+          <option value="work">Work Mode</option>
+        </select>
+      </label>
+      <p class="note">Work Mode adds Projects to the Neural Workspace.</p>
+      <p id="setup-mode-status" class="error" role="status" hidden></p>
       <dl class="recap" id="recap"></dl>
     </section>
 
+    <section class="px setup-approval" id="setup-approval" aria-label="Permission request" hidden>
+      <p id="setup-approval-action"></p>
+      <button type="button" class="px btn primary" id="setup-accept">Accept</button>
+      <button type="button" class="px btn ghost" id="setup-deny">Deny</button>
+    </section>
     <footer class="nav">
       <button class="btn text" type="button" id="back">Back</button>
       <span class="spacer"></span>

@@ -407,12 +407,45 @@
     { label: 'Skills', empty: `None yet. Say “remember how to do this” after I've done something.` });
     return { body: [el('div', { className: 'group paged' }, box)], foot: foot(k.length ? el('p', { className: 'usage', textContent: `${k.length} skill${k.length === 1 ? '' : 's'}` }) : null, nav) };
   }
+  let editingFact = null;
+  function factRow(fact) {
+    const { id, text } = fact;
+    const app = window.griffinApp;
+    if (editingFact?.id === id && app) {
+      const input = el('input', {
+        type: 'text', required: true, maxLength: 2000, value: editingFact.text, 'aria-label': 'Edit saved memory',
+        'data-k': `edit-field:${id}`, on: { input: (event) => { editingFact.text = event.target.value; } },
+      });
+      const save = el('button', { type: 'submit', className: 'px btn primary mini', textContent: 'Save' });
+      const form = el('form', { className: 'fact-edit', on: { submit: async (event) => {
+        event.preventDefault();
+        const value = input.value.trim();
+        if (!value) return;
+        save.disabled = true;
+        const result = await app.request('memory_edit', { memoryId: id, text: value });
+        if (editingFact?.id !== id) return;
+        if (result.changed) {
+          editingFact = null;
+          refreshFacts();
+          note('Memory updated.');
+        } else {
+          save.disabled = false;
+          note('Could not update this memory.', true);
+        }
+      } } }, el('span', { className: 'px field' }, input), save,
+      btn('Cancel', () => { editingFact = null; render(`edit:${id}`); }, { kind: 'ghost mini' }));
+      return el('li', { className: 'item mem' }, form);
+    }
+    return el('li', { className: 'item mem' },
+      el('span', { className: 'text', dir: 'auto', textContent: text, title: text }),
+      el('span', { className: 'row-btns icons' },
+        app ? link('Edit', () => { editingFact = { id, text }; render(`edit-field:${id}`); }, { k: `edit:${id}` }) : null,
+        iconArmed('x', 'Forget', `forget:${id}`, `forget:${id}`, `Forget: ${text}`)));
+  }
   function factList() {
     const f = state.facts, q = ui.q.trim().toLowerCase();
     const hits = q ? f.filter((x) => x.text.toLowerCase().includes(q)) : f;
-    const { box, nav } = paged('facts', hits, (x) => el('li', { className: 'item mem' },
-      el('span', { className: 'text', dir: 'auto', textContent: x.text, title: x.text }),
-      el('span', { className: 'row-btns icons' }, iconArmed('x', 'Forget', `forget:${x.id}`, `forget:${x.id}`, `Forget: ${x.text}`))), { label: 'What I remember', empty: q ? `No match for "${ui.q.trim()}".` : EMPTY, id: 'facts-box' });
+    const { box, nav } = paged('facts', hits, factRow, { label: 'What I remember', empty: q ? `No match for "${ui.q.trim()}".` : EMPTY, id: 'facts-box' });
     // Search once there's more than a page: it looks through all of them, and the pages follow the matches.
     const search = f.length > (ui.per.facts ?? 8) || q ? el('div', { className: 'find' }, el('span', { className: 'px field' },
       el('input', { type: 'search', id: 'find-facts', value: ui.q, placeholder: `Search ${f.length} memories`, 'aria-label': 'Search what I remember', autocomplete: 'off', spellcheck: false,

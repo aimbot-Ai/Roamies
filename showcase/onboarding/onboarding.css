@@ -448,3 +448,28 @@ input:focus-visible { outline: none; }
   .step, .mb-me, .summon.recording .caps, .led.busy { animation: none; }
   .px, .px::before, .link, .switch::after, .quip, .quip-tail, .progress li, .dl i, .pen-keys .cap { transition: none; }
 }
+
+body {
+  background: radial-gradient(ellipse at 18% 47%, #0b2b4d 0%, #030812 52%);
+}
+.shell { grid-template-columns: 248px 1fr; }
+.stage { display: grid; place-items: center; }
+.setup-logo { width: 200px; max-width: 82%; filter: drop-shadow(0 0 22px #0ecced63); }
+.panel { padding: 38px 28px 18px 10px; }
+.top { margin-bottom: 15px; }
+.progress li { border-radius: 999px; background: #162c45; }
+.progress li.done { background: #025ec4; }
+.progress li[aria-current="step"] { box-shadow: 0 0 9px #0ecced85; }
+h1 { letter-spacing: -.025em; }
+.roamie, .quip-tail { display: none; }
+.quip { font: 500 13px/1.4 var(--mono); max-width: 198px; left: 124px !important; top: calc(50% + 149px) !important; text-align: center; }
+.access-summary { margin: 12px 0; display: grid; gap: 7px; }
+.access-summary div { display: grid; grid-template-columns: 108px 1fr; gap: 8px; }
+.access-summary dt { color: #72e6ff; font-weight: 600; }
+.access-summary dd { margin: 0; color: var(--ink-2); }
+.profile-note { margin: 0 0 10px; color: var(--ink-2); }
+.setup-mode { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-weight: 600; }
+.setup-mode select { background: var(--panel); color: var(--ink); border: 1px solid var(--line-hi); border-radius: 8px; padding: 6px 9px; font: inherit; }
+.setup-approval { margin-top: 8px; padding: 10px; overflow-wrap: anywhere; max-height: 140px; overflow-y: auto; }
+.setup-approval p { margin: 0 0 8px; }
+.trayicon { object-fit: contain; }

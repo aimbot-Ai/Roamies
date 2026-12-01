@@ -155,7 +155,7 @@
   const keyLabel = (code) => code.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Arrow/, '') .replace('Backquote', '`').replace('Minus', '-').replace('Equal', '=').replace('BracketLeft', '[').replace('BracketRight', ']').replace('Backslash', '\\').replace('Semicolon', ';').replace('Quote', "'").replace('Comma', ',').replace('Period', '.').replace('Slash', '/');
   const capsFor = (mods, key) => [...[...mods].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((x) => MOD[x]), ...(key ? [keyLabel(key)] : [])];
   const accelCaps = (accel) => { const parts = accel.split('+'); return capsFor(parts.slice(0, -1).map((p) => ACC_MOD[p]), parts.at(-1)); };
-  const TRAY_SVG = '<svg class="trayicon" viewBox="0 0 36 36" aria-hidden="true" fill="currentColor"><rect x="30" y="3" width="2" height="2"/><rect x="27" y="6" width="2" height="2"/><rect x="30" y="6" width="2" height="2"/><rect x="33" y="6" width="2" height="2"/><rect x="30" y="9" width="2" height="2"/><rect x="6" y="12" width="2" height="2"/><rect x="9" y="12" width="2" height="2"/><rect x="12" y="12" width="2" height="2"/><rect x="15" y="12" width="2" height="2"/><rect x="3" y="15" width="2" height="2"/><rect x="6" y="15" width="2" height="2"/><rect x="9" y="15" width="2" height="2"/><rect x="12" y="15" width="2" height="2"/><rect x="15" y="15" width="2" height="2"/><rect x="18" y="15" width="2" height="2"/><rect x="0" y="18" width="2" height="2"/><rect x="3" y="18" width="2" height="2"/><rect x="9" y="18" width="2" height="2"/><rect x="12" y="18" width="2" height="2"/><rect x="18" y="18" width="2" height="2"/><rect x="21" y="18" width="2" height="2"/><rect x="0" y="21" width="2" height="2"/><rect x="3" y="21" width="2" height="2"/><rect x="9" y="21" width="2" height="2"/><rect x="12" y="21" width="2" height="2"/><rect x="18" y="21" width="2" height="2"/><rect x="21" y="21" width="2" height="2"/><rect x="0" y="24" width="2" height="2"/><rect x="3" y="24" width="2" height="2"/><rect x="6" y="24" width="2" height="2"/><rect x="9" y="24" width="2" height="2"/><rect x="12" y="24" width="2" height="2"/><rect x="15" y="24" width="2" height="2"/><rect x="18" y="24" width="2" height="2"/><rect x="21" y="24" width="2" height="2"/><rect x="3" y="27" width="2" height="2"/><rect x="6" y="27" width="2" height="2"/><rect x="9" y="27" width="2" height="2"/><rect x="12" y="27" width="2" height="2"/><rect x="15" y="27" width="2" height="2"/><rect x="18" y="27" width="2" height="2"/><rect x="6" y="30" width="2" height="2"/><rect x="9" y="30" width="2" height="2"/><rect x="12" y="30" width="2" height="2"/><rect x="15" y="30" width="2" height="2"/></svg>';
+  const trayLogo = () => el('img', { className: 'trayicon', src: '../griffin/assets/precision-ai-complete.png', alt: '' });
   const capsEl = (caps) => { const s = el('span', { className: 'caps' }); for (const c of caps) s.append(el('kbd', { className: 'px cap', textContent: c })); return s; };
   const fillCaps = (node, caps) => { node.replaceChildren(...caps.map((c) => el('kbd', { className: 'px cap', textContent: c }))); };
 
@@ -172,16 +172,16 @@
         const vm = state?.voiceModel;
         if (!state?.voice || !vm) return [];
         return [
-          { id: 'mic', title: 'Microphone', desc: this.sys.input === false ? 'No microphone found yet. Plug one in.' : 'So you can talk to me.', pane: 'privacy-microphone' },
-          { id: 'voice', title: 'My voice', desc: vm.status === 'error' ? vm.error : vm.status === 'downloading' ? `Downloading ${vm.size}. You can keep going.` : vm.status === 'ready' ? `Speech stays on ${thisPC()}.` : `One-time download, ${vm.size}. Speech stays on this PC.` },
+          { id: 'mic', title: 'Ears · Microphone', desc: this.sys.input === false ? 'No microphone found yet. Plug one in.' : 'So you can talk to me.', pane: 'privacy-microphone' },
+          { id: 'voice', title: 'Speech recognition model', desc: vm.status === 'error' ? vm.error : vm.status === 'downloading' ? `Downloading ${vm.size}. You can keep going.` : vm.status === 'ready' ? `Speech stays on ${thisPC()}.` : `One-time download, ${vm.size}. Speech stays on this PC.` },
         ];
       }
       return [
-        { id: 'mic', title: 'Microphone', desc: 'So you can talk to me.', pane: 'Privacy_Microphone' },
+        { id: 'mic', title: 'Ears · Microphone', desc: 'So you can talk to me.', pane: 'Privacy_Microphone' },
         ...(this.sys.speechNeeded ? [{ id: 'speech', title: 'Speech recognition', desc: 'Turns your voice into text.', pane: 'Privacy_SpeechRecognition' }] : []),
-        { id: 'screen', title: 'Screen recording', pane: 'Privacy_ScreenCapture', bad: this.shot === 'failed',
+        { id: 'screen', title: 'Eyes · Screen Recording', pane: 'Privacy_ScreenCapture', bad: this.shot === 'failed',
           desc: this.shot === 'failed' ? "Can't see yet. Reopen me." : this.shot === 'checking' ? 'Taking one test screenshot.' : 'So I can see your screen.' },
-        { id: 'accessibility', title: 'Control apps', desc: 'Fill in forms and click for you.', pane: 'Privacy_Accessibility' },
+        { id: 'accessibility', title: 'Computer Control · Accessibility', desc: 'Fill in forms and click for you.', pane: 'Privacy_Accessibility' },
         { id: 'files', title: 'Your files', desc: 'Desktop, Documents, Downloads.', pane: 'Privacy_FilesAndFolders' },
       ];
     },
@@ -191,7 +191,7 @@
         return v.every((s) => s === 'granted') ? 'granted' : v.some((s) => s === 'denied') ? 'denied' : 'unknown';
       }
       if (id === 'voice') return state?.voiceModel?.status === 'ready' ? 'granted' : 'unknown';
-      if (id === 'screen' && this.sys.screen === 'granted') return this.shot === 'ok' ? 'granted' : 'unknown';
+      if (id === 'screen' && this.sys.screen === 'granted') return this.shot === 'failed' ? 'unknown' : 'granted';
       return this.sys[id] ?? 'unknown';
     },
     // A voice download that's under way counts: it carries on after the guide closes.
@@ -227,7 +227,7 @@
       for (const k of ['mic', 'speech', 'screen', 'accessibility']) if (res[k]) this.sys[k] = res[k];
       this.sys.speechNeeded = !!res.speechNeeded;
       if (typeof res.input === 'boolean') this.sys.input = res.input;
-      this.checkShot();
+      if (this.asked.screen) this.checkShot();
     },
     async checkShot() {
       if (!isMac() || this.shot !== 'idle' || this.sys.screen !== 'granted') return;
@@ -244,7 +244,7 @@
     render() {
       const list = $('perm-rows');
       const rows = this.rows();
-      $('perm-lead').textContent = isMac() ? 'Only used when you ask me something.' : rows.length ? `One download so I can hear you. Your voice never leaves ${thisPC()}.` : 'Nothing to allow here. Just one choice below.';
+      $('perm-lead').textContent = 'Choose what to enable. You can change these choices in Settings or in your system privacy settings.';
       const firstPending = rows.find((r) => this.status(r.id) !== 'granted');
       list.replaceChildren(...rows.map((r) => {
         const st = this.status(r.id);
@@ -256,13 +256,15 @@
         else if (r.id === 'screen' && this.shot === 'failed') side = el('span', { className: 'pair' },
           el('button', { className: 'px btn ghost', type: 'button', textContent: 'Reopen', onclick: () => { quip('Be right back!'); setTimeout(() => invoke('relaunch'), 400); } }),
           el('button', { className: 'px btn primary', type: 'button', textContent: 'Try again', onclick: () => { this.shot = 'idle'; this.checkShot(); } }));
+        else if (r.id === 'screen' && st === 'granted' && this.shot === 'idle') side = el('button', { className: 'px btn ghost', type: 'button', textContent: 'Test once', onclick: () => this.checkShot() });
         else if (st === 'granted') side = okMark(this.asked[r.id] || !isMac() ? 'Allowed' : 'Already allowed');
         else if (this.waiting === r.id) side = el('span', { className: 'waiting', textContent: 'Waiting for you…' });
         else if (r.id === 'screen' && this.asked.screen) side = el('span', { className: 'pair' },
           el('button', { className: 'px btn ghost', type: 'button', textContent: 'Settings', onclick: () => { this.openSettings(r); quip('Switch on G.R.I.F.F.I.N.'); } }),
           el('button', { className: 'px btn primary', type: 'button', textContent: 'Reopen', onclick: () => { quip('Be right back!'); setTimeout(() => invoke('relaunch'), 400); } }));
         else if (st === 'denied' || this.asked[r.id]) side = el('button', { className: 'px btn ghost', type: 'button', textContent: 'Open Settings', onclick: () => { this.openSettings(r); quip(isMac() ? 'Switch G.R.I.F.F.I.N. on!' : 'Turn on desktop apps!', 4); } });
-        else if (!isMac()) side = el('span', { className: 'waiting', textContent: 'Checking…' });
+        else if (r.id === 'mic' && !isMac() && !isLinux()) side = el('button', { className: 'px btn ghost', type: 'button', textContent: 'Open Settings', onclick: () => this.openSettings(r) });
+        else if (!isMac()) side = el('span', { className: 'waiting', textContent: 'Unavailable' });
         else side = el('button', { className: 'px btn primary', type: 'button', textContent: 'Allow', onclick: () => this.allow(r) });
         const li = el('li', { className: `px row${st === 'granted' ? ' granted' : r === firstPending ? ' focus' : ''}`, id: `perm-${r.id}` },
           el('div', {}, el('h2', { textContent: r.title }), el('p', { textContent: r.desc, title: r.desc, className: r.bad || (r.id === 'voice' && state.voiceModel.status === 'error') ? 'bad' : '' })), side);
@@ -271,10 +273,10 @@
       // Not an OS permission, but the agent's other half: settle it here too.
       const sw = el('button', { className: 'px switch', type: 'button', role: 'switch' });
       sw.setAttribute('aria-checked', String(!!state?.actions));
-      sw.setAttribute('aria-label', 'Let me edit files and run commands');
+      sw.setAttribute('aria-label', 'Allow computer control, file edits and commands');
       sw.onclick = () => { const on = sw.getAttribute('aria-checked') !== 'true'; sw.setAttribute('aria-checked', String(on)); send({ type: 'set_actions', on }); if (on) { act('hype'); quip("I'll be careful!"); } };
       list.append(el('li', { className: 'px row' },
-        el('div', {}, el('h2', { textContent: 'Edit files and run commands' }), el('p', { textContent: 'Off: I can look, never change.' })), sw));
+        el('div', {}, el('h2', { textContent: 'Computer Control and local changes' }), el('p', { textContent: 'Allow mouse and keyboard actions, file edits and commands. You can switch this off in Settings.' })), sw));
       // Only an installed copy can start at login, so the row is hidden otherwise (login is null).
       if (state?.login != null) {
         const ls = el('button', { className: 'px switch', type: 'button', role: 'switch' });
@@ -920,8 +922,18 @@
   };
   $('demo-again').addEventListener('click', () => { if (demo.status !== 'playing') demo.play(); });
 
+  let originalMode = 'chat';
+  async function loadMode() {
+    const result = await window.griffinApp?.request('session_mode_get');
+    if (result?.mode) {
+      originalMode = result.mode;
+      $('setup-mode').value = originalMode;
+      $('setup-mode').disabled = false;
+    }
+  }
   const find = {
     enter() {
+      loadMode();
       const k = state?.keys;
       const recap = $('recap');
       recap.replaceChildren();
@@ -930,15 +942,15 @@
       if (k?.write && !b) recap.append(el('dt', {}, capsEl(capsFor(k.write))), el('dd', { textContent: 'Tap, then type to me' }));
       if (k) recap.append(el('dt', {}, capsEl(b ? ['Your show key'] : accelCaps(k.summon))), el('dd', { textContent: 'Show or hide me' }));
       if (k?.snap && canSnap()) recap.append(el('dt', {}, capsEl(accelCaps(k.snap))), el('dd', { textContent: 'Ask about an area of the screen' }));
-      const tray = el('span', { className: 'caps' }); const cap = el('kbd', { className: 'px cap' }); cap.innerHTML = TRAY_SVG; tray.append(cap);
+      const tray = el('span', { className: 'caps' }); const cap = el('kbd', { className: 'px cap' }); cap.append(trayLogo()); tray.append(cap);
       recap.append(el('dt', {}, tray), el('dd', { textContent: isMac() ? 'Everything else, in the menu bar' : 'Everything else, in the system tray' }));
       // Windows keeps tray icons at the bottom right, and new ones start hidden behind the ^ arrow.
       const mac = isMac();
       const linux = isLinux();
       $('h-4').textContent = mac ? 'Find me up here' : linux ? 'Find me in the tray' : 'Find me down here';
-      $('find-where').textContent = mac ? 'Find settings in your menu bar. Click ' : linux ? 'Find settings in the system tray. Click ' : 'Find settings in the system tray by the clock. Click ';
+      $('find-where').textContent = mac ? 'In your menu bar, use ' : linux ? 'In the system tray, use ' : 'In the system tray by the clock, use ';
       // Linux: GNOME shows no tray without an extension, and opening Roamies again works anywhere.
-      $('find-tip').innerHTML = linux ? "No tray on your desktop? On GNOME, add the <b>AppIndicator</b> extension. Or just open G.R.I.F.F.I.N. again from your apps: that opens my panel." : "Don't see me? Click the <b>^</b> arrow next to the clock. To keep me in view, drag my icon onto the taskbar.";
+      $('find-tip').innerHTML = linux ? "No tray on your desktop? On GNOME, add the <b>AppIndicator</b> extension. Or just open G.R.I.F.F.I.N. again from your apps: that opens the Neural Workspace." : "Don't see me? Click the <b>^</b> arrow next to the clock. To keep me in view, drag my icon onto the taskbar.";
       $('find-tip').hidden = mac;
       // Windows: straight to the Taskbar settings, where Roamies is switched on under Other system tray icons.
       $('find-show').hidden = mac || linux;
@@ -1194,7 +1206,7 @@
   const ALL = [
     { name: 'welcome', enter: 'drop', next: "Let's go", onEnter: () => { look.render(); setTimeout(() => { if (at('welcome')) { act('wave'); quip('Hi there!'); } }, 650); } },
     // Windows: the voice download is optional, so it can be skipped.
-    { name: 'perms', enter: 'materialize', next: 'Continue', onEnter: perms.enter, onLeave: perms.leave, ready: () => perms.done(), get skip() { return !isMac(); } },
+    { name: 'perms', enter: 'materialize', next: 'Continue', onEnter: perms.enter, onLeave: perms.leave },
     // Why the model matters (Roamies isn't a chatbot): read before picking one.
     { name: 'brain', enter: 'drop', next: 'Got it', onEnter: () => setTimeout(() => { if (at('brain')) quip('I need a good brain!'); }, 650) },
     { name: 'ai', enter: 'crt', next: 'Continue', onEnter: ai.enter, onLeave: ai.leave, ready: () => !!state?.connected, skip: true },
@@ -1236,7 +1248,7 @@
     // Screen readers only: sighted users read the LED bar.
     $('step-name').textContent = `Step ${i + 1} of ${STEPS.length}: ${sections[i].dataset.name}`;
     cur = i;
-    send({ type: 'ob_step', step: i });
+    if (MODE !== 'chat') send({ type: 'ob_step', step: i });
     enter(STEPS[i].enter);
     STEPS[i].onEnter?.();
     if (STEPS[i].ready) stuckTimer = setTimeout(() => { escape = true; nav(); }, 25000);
@@ -1247,9 +1259,17 @@
   async function finish() {
     $('next').disabled = true;
     STEPS[cur]?.onLeave?.();
-    if (!reduced.matches) { sidekick.vanish('materialize'); await wait(700); }
     if (MODE === 'chat') return invoke('guide_close');
-    send({ type: 'ob_done' });
+    const selector = $('setup-mode');
+    if (!selector.disabled && selector.value !== originalMode) {
+      const result = await window.griffinApp.request('session_mode_set', { mode: selector.value });
+      if (!result.mode) {
+        showError('setup-mode-status', result.errorCode === 'not_entitled' ? 'Work Mode is unavailable for this account. Choose Regular Chat to continue.' : 'Could not save the mode. Choose the current mode or try again.');
+        $('next').disabled = false;
+        return;
+      }
+    }
+    await send({ type: 'ob_done' });
     const canTalk = state?.voice && state.keys && (isMac() || state.voiceModel?.status === 'ready');
     const talk = canTalk ? capsFor(state.keys.talk).join(isMac() ? '' : '+') : null;
     const where = isMac() ? 'click my icon up here' : isLinux() ? "open my tray icon's menu" : 'click my icon down here';
@@ -1291,13 +1311,20 @@
       case 'fish': replies.onFish(msg); break;
       case 'ask':
         askId = msg.id;
+        if (msg.choices?.length) {
+          $('code-form').hidden = true;
+          $('setup-approval-action').textContent = msg.prompt || msg.placeholder;
+          $('setup-approval').hidden = false;
+          $('setup-deny').focus();
+          break;
+        }
         $('code-label').textContent = msg.prompt || 'Paste the code from your browser';
         $('code-input').type = msg.mask ? 'password' : 'text';
         $('code-input').placeholder = msg.placeholder || '';
         $('code-form').hidden = false; $('code-input').focus();
         quip('Paste the code here');
         break;
-      case 'cancel_ask': if (askId === msg.id) { askId = null; $('code-form').hidden = true; } break;
+      case 'cancel_ask': if (askId === msg.id) { askId = null; $('code-form').hidden = true; $('setup-approval').hidden = true; } break;
       case 'files': perms.applyFiles(msg.status); if (at('perms')) perms.render(); break;
       case 'keys':
         if (state) state.keys = msg.keys;
@@ -1321,6 +1348,15 @@
   };
   // Move the window from the top strip; double-click does nothing (no zoom for a fixed-size guide).
   $('drag').addEventListener('mousedown', (e) => { if (e.button === 0 && e.detail === 1) invoke('drag_window').catch(() => {}); });
+  function answerApproval(text) {
+    if (!askId || $('setup-approval').hidden) return;
+    send({ type: 'answer', id: askId, text });
+    askId = null;
+    $('setup-approval').hidden = true;
+  }
+  $('setup-accept').addEventListener('click', () => answerApproval('yes'));
+  $('setup-deny').addEventListener('click', () => answerApproval(null));
+  $('setup-mode').addEventListener('change', () => { $('setup-mode-status').hidden = true; });
   send({ type: 'ob_hello' });
   invoke('focus_guide').catch(() => {});
 

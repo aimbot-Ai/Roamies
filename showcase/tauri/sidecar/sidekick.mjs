@@ -2011,8 +2011,6 @@ function ask(opts, signal) {
 function showAsk({ memoryRequestId, ...opts }, signal) {
   const id = `a${++askSeq}`;
   const to = onboarding ? ob : ui;
-  // The setup guide has no buttons: its answer box takes a typed y.
-  if (onboarding && opts.choices) opts = { ...opts, placeholder: `${opts.placeholder} Type y to allow.` };
   return new Promise((resolve) => {
     let approvalId = null;
     const finish = (answer) => { pending.delete(id); signal?.removeEventListener('abort', cancel); resolve(answer); };
@@ -3169,7 +3167,7 @@ async function startIntro() {
   if (!ensureModel()) return ob({ kind: 'chat_state', status: 'no_model' });
   intro = { n: 0 };
   introKnown = new Set(listFacts().map((f) => f.id));
-  beforeIntro = session?.messages.length ? session : null;
+  beforeIntro = session?.messages.length || session?.mode === 'work' ? session : null;
   freshSession(null);
   session.kind = 'intro';
   ob({ kind: 'chat_state', status: 'thinking', n: 0, total: QUESTIONS });

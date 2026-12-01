@@ -713,6 +713,8 @@ fn onboarding_finish(app: AppHandle, text: String) {
     if let Some(w) = app.get_webview_window(ONBOARDING_LABEL) {
         let _ = w.close();
     }
+    let workspace = app.clone();
+    let _ = app.run_on_main_thread(move || show_workspace(&workspace));
     let tray = app.tray_by_id("roamies").and_then(|t| t.rect().ok().flatten());
     let app2 = app.clone();
     // Let the guide window finish closing first, so the drop-in is the only thing moving.
