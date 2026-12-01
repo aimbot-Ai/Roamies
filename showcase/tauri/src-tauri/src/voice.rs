@@ -98,6 +98,10 @@ pub(crate) fn start_voice(app: &AppHandle) {
             }
             ours
         };
+        if ours {
+            to_sidecar(&app, &json!({ "type": "voice_state", "state": "idle" }));
+            to_overlays(&app, &json!({ "kind": "voice", "type": "state", "state": "idle" }));
+        }
         if ours && state.1.fetch_add(1, Ordering::Relaxed) < 3 {
             thread::sleep(Duration::from_secs(1));
             let app2 = app.clone();
@@ -114,6 +118,7 @@ pub(crate) fn stop_voice(app: &AppHandle) {
         let _ = c.wait();
     }
     to_overlays(app, &json!({ "kind": "voice", "type": "state", "state": "idle" }));
+    to_sidecar(app, &json!({ "type": "voice_state", "state": "idle" }));
 }
 
 pub(crate) fn to_voice(app: &AppHandle, msg: &Value) {

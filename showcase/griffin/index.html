@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>G.R.I.F.F.I.N.</title>
+  <link rel="stylesheet" href="workspace.css">
+  <script defer src="../roamies/app-events.js"></script>
+  <script type="module" src="workspace.js"></script>
+</head>
+<body>
+  <header>
+    <button id="toggle-nav" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar">☰</button>
+    <img src="assets/precision-ai-complete.png" alt="" width="34" height="34">
+    <strong>G.R.I.F.F.I.N.</strong>
+    <div class="spacer"></div>
+    <div id="privacy" role="status">
+      <span id="ears" hidden>Ears on</span>
+      <span id="eyes" hidden>Eyes on</span>
+      <span id="control" hidden>Control on</span>
+    </div>
+    <button id="stop" hidden>Stop</button>
+    <select id="mode" aria-label="Conversation mode" disabled>
+      <option value="chat">Regular Chat</option>
+      <option value="work">Work Mode</option>
+    </select>
+  </header>
+  <div class="layout">
+    <nav id="sidebar" aria-label="Workspace">
+      <button data-view="neural" aria-current="page">Neural Workspace</button>
+      <button data-view="search">Search</button>
+      <button data-view="regions">Cognitive Regions</button>
+      <button data-view="projects" hidden>Projects</button>
+      <button id="settings">Settings</button>
+    </nav>
+    <main>
+      <section class="neural" id="neural" aria-labelledby="neural-title">
+        <h1 id="neural-title">Neural Workspace</h1>
+        <p id="activity" role="status">Central Core · Idle</p>
+        <div class="brain">
+          <canvas id="network" aria-hidden="true"></canvas>
+          <img src="assets/precision-ai-complete.png" alt="" draggable="false">
+          <div id="network-regions"></div>
+        </div>
+      </section>
+      <section class="sheet" id="search" aria-labelledby="search-title" hidden>
+        <h1 id="search-title">Search</h1>
+        <form id="search-form"><input id="query" type="search" maxlength="240" aria-label="Search conversations and memory" placeholder="Search conversations and memory" required><button>Search</button></form>
+        <div id="search-results"></div>
+      </section>
+      <section class="sheet" id="regions" aria-labelledby="regions-title" hidden>
+        <h1 id="regions-title">Cognitive Regions</h1>
+        <ul id="region-list"></ul>
+      </section>
+      <section class="sheet" id="projects" aria-labelledby="projects-title" hidden>
+        <h1 id="projects-title">Projects</h1>
+        <form id="project-form"><input id="project-name" maxlength="100" aria-label="Project name" placeholder="Project name" required><button>Create project</button></form>
+        <div id="project-list"></div>
+      </section>
+      <div class="dock">
+        <div id="approvals"></div>
+        <article id="response" aria-label="Griffin reply" hidden>
+          <button id="dismiss" aria-label="Dismiss reply">×</button>
+          <p id="reply"></p>
+        </article>
+        <p id="status" role="status"></p>
+        <form id="composer">
+          <input id="prompt" aria-label="Ask Griffin" placeholder="Ask Griffin…" maxlength="16000" autocomplete="off" required>
+          <button id="submit" disabled>Send</button>
+        </form>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

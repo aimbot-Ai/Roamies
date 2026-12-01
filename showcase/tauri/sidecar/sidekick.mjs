@@ -90,6 +90,7 @@ console.log = console.info = (...a) => console.error(...a);
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 // While the setup guide is open, Sidekick talks through it instead of the desktop overlay.
 let onboarding = false;
+let micListening = false;
 let focusBlock = null, focusTimer = null; // focus mode (below)
 let firedReminders = []; // [{ id, at }]: what went off lately, so "snooze" alone knows which (snooze.mjs)
 let syncInfo = { at: null, error: null }, syncing = null, syncSoonTimer = null, syncKey = null, syncAllowOnce = false; // memory sync (below)
@@ -106,7 +107,7 @@ onSessionChange((id) => chatMemory.update(id).catch(() => {
   operationalMemory.create({ kind: 'problem', code: 'index_unavailable', group: 'runtime' }).catch(() => {});
 }));
 const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }), {
-  state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot() }),
+  state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot(), listening: micListening }),
 });
 // Allow prompts: each is answered once, from whichever window gets there first. A question nobody answers counts as a
 // no after ten minutes, a background agent's after a day.
@@ -2613,6 +2614,7 @@ function menu() {
   const items = [
     { id: 'status', label: status, enabled: false },
     { sep: true },
+    { id: 'open_griffin', label: 'Open G.R.I.F.F.I.N.' },
     { id: 'panel', label: 'Open Panel…' },
     { id: 'show', label: `Show ${lookName()}`, ...(HOTKEYS_OK ? { accel: keys().summon } : {}) },
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
@@ -2770,6 +2772,11 @@ let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
   if (m.type === 'voice_state') {
+    const listening = m.state === 'listening';
+    if (listening !== micListening) {
+      micListening = listening;
+      appEvents.publish('voice.listening', { listening });
+    }
     const wasBusy = voiceBusy;
     voiceBusy = m.state === 'listening' || m.state === 'processing';
     if (voiceBusy || wasBusy) emitActivity({ regionId: 'temporal_lobe', capability: 'auditory',

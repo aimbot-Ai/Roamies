@@ -49,6 +49,7 @@ static HOST_DISABLED: AtomicBool = AtomicBool::new(false);
 static ONBOARDING: AtomicBool = AtomicBool::new(false);
 const ONBOARDING_LABEL: &str = "onboarding";
 const PANEL_LABEL: &str = "panel";
+const WORKSPACE_LABEL: &str = "griffin";
 /// When the panel last hid because it lost focus: a click on the icon that caused it mustn't reopen it.
 static PANEL_BLURRED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Counts opens, so a close that's still playing its animation can tell it was opened again and stay up.
@@ -797,6 +798,7 @@ fn splash_finish_inner(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(SPLASH_LABEL) {
         let _ = window.destroy();
     }
+    show_workspace(app);
     if let Some(mode) = guide {
         open_onboarding(app, mode.as_deref());
     }
@@ -808,6 +810,47 @@ fn splash_finish(app: AppHandle, window: WebviewWindow) {
         let next = app.clone();
         let _ = app.run_on_main_thread(move || splash_finish_inner(&next));
     }
+}
+
+fn show_workspace(app: &AppHandle) {
+    if SPLASH_ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    let window = match app.get_webview_window(WORKSPACE_LABEL) {
+        Some(window) => window,
+        None => match WebviewWindowBuilder::new(app, WORKSPACE_LABEL, WebviewUrl::App("griffin/index.html".into()))
+            .title("G.R.I.F.F.I.N.")
+            .inner_size(1280.0, 800.0)
+            .min_inner_size(680.0, 480.0)
+            .background_color(tauri::window::Color(3, 8, 18, 255))
+            .center()
+            .visible(false)
+            .build()
+        {
+            Ok(window) => window,
+            Err(error) => {
+                eprintln!("workspace failed to open: {error}");
+                return;
+            }
+        },
+    };
+    set_dock(app, true);
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    activate_window(app, WORKSPACE_LABEL);
+}
+
+#[tauri::command]
+fn open_griffin(app: AppHandle) {
+    let next = app.clone();
+    let _ = app.run_on_main_thread(move || show_workspace(&next));
+}
+
+#[tauri::command]
+fn open_griffin_settings(app: AppHandle) {
+    let next = app.clone();
+    let _ = app.run_on_main_thread(move || show_panel(&next, None, false));
 }
 
 // ---------- panel ----------
@@ -1049,7 +1092,9 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
                 if let tauri::WindowEvent::Destroyed = e {
                     ONBOARDING.store(false, Ordering::Relaxed);
                     stop_perm_guide(&app2);
-                    set_dock(&app2, false);
+                    let workspace_visible = app2.get_webview_window(WORKSPACE_LABEL)
+                        .is_some_and(|window| window.is_visible().unwrap_or(false));
+                    set_dock(&app2, workspace_visible);
                     to_sidecar(&app2, &json!({ "type": "ob_closed" }));
                 }
             });
@@ -1864,6 +1909,7 @@ fn fallback_menu(app: &AppHandle, status: &str) {
     set_menu(app, &[
         json!({ "id": "status", "label": status, "enabled": false }),
         json!({ "sep": true }),
+        json!({ "id": "open_griffin", "label": "Open G.R.I.F.F.I.N." }),
         json!({ "id": "restart", "label": "Restart G.R.I.F.F.I.N." }),
         json!({ "id": "quit", "label": "Quit G.R.I.F.F.I.N." }),
     ]);
@@ -2167,9 +2213,7 @@ fn cli_action(args: &[String]) -> Option<&'static str> {
     args.iter().skip(1).find_map(|a| ACTIONS.into_iter().find(|f| a.strip_prefix("--") == Some(*f)))
 }
 
-/// A second launch quit and handed its arguments over (the single-instance plugin). A plain one summons the
-/// Roamie and, on Windows and Linux, opens the panel: Windows 11 hides a new tray icon behind the ^ arrow and many
-/// Linux desktops show none, so opening Roamies again from the Start menu or the app list is the way in.
+/// A second launch hands its arguments to the running app. A plain launch brings back the workspace.
 fn second_launch(app: &AppHandle, args: &[String]) {
     if args.iter().skip(1).any(|arg| arg == "--hidden") {
         return;
@@ -2179,12 +2223,7 @@ fn second_launch(app: &AppHandle, args: &[String]) {
         Some("panel") => show_panel(app, None, false),
         // The sidecar's to do: it knows whether voice is on and ready, and owns the ask bubble and the list.
         Some(action) => to_sidecar(app, &json!({ "type": "cli", "action": action })),
-        None if cfg!(target_os = "linux") => show_panel(app, None, false),
-        None if cfg!(windows) => {
-            to_overlays(app, &json!({ "kind": "summon" }));
-            show_panel(app, None, false);
-        }
-        None => to_overlays(app, &json!({ "kind": "summon" })),
+        None => show_workspace(app),
     }
 }
 
@@ -2204,8 +2243,15 @@ fn main() {
         .manage(TalkChord(Mutex::new(vec!["control".into(), "option".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![splash_finish, buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
+        .invoke_handler(tauri::generate_handler![splash_finish, open_griffin, open_griffin_settings, buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == WORKSPACE_LABEL {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    set_dock(window.app_handle(), ONBOARDING.load(Ordering::Relaxed));
+                }
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 let paths: Vec<_> = paths.iter().take(5).map(|path| path.to_str().unwrap_or("")).collect();
                 to_sidecar(window.app_handle(), &json!({ "type": "attachment_selected", "source": window.label(), "paths": paths }));
@@ -2213,6 +2259,7 @@ fn main() {
         })
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
+            "open_griffin" => show_workspace(app),
             "restart" => spawn_sidecar(app),
             id => to_sidecar(app, &json!({ "type": "menu", "id": id })),
         })
@@ -2225,16 +2272,17 @@ fn main() {
             }
 
             let starting = MenuItem::with_id(app, "status", "Starting G.R.I.F.F.I.N.…", false, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open_griffin", "Open G.R.I.F.F.I.N.", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit G.R.I.F.F.I.N.", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&starting, &quit])?;
-            // Left click opens the panel; right click shows the short menu.
+            let menu = Menu::with_items(app, &[&starting, &open, &quit])?;
+            // Left click focuses the workspace; right click shows the short menu.
             let tray = TrayIconBuilder::with_id("roamies")
                 .tooltip("G.R.I.F.F.I.N.")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = e {
-                        show_panel(tray.app_handle(), Some(rect), true);
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        show_workspace(tray.app_handle());
                     }
                 });
             #[cfg(target_os = "macos")]
