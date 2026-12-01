@@ -513,7 +513,7 @@ fn exec_quoted(path: &str) -> Option<String> {
 /// The XDG autostart entry that starts Roamies when the user logs in.
 fn autostart_entry(program: &str) -> Option<String> {
     let exec = exec_quoted(program)?;
-    Some(format!("[Desktop Entry]\nType=Application\nName=G.R.I.F.F.I.N.\nComment=AI desktop companions\nExec={exec}\nIcon=roamies\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"))
+    Some(format!("[Desktop Entry]\nType=Application\nName=G.R.I.F.F.I.N.\nComment=AI desktop companions\nExec={exec} --hidden\nIcon=roamies\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"))
 }
 
 /// Whether an autostart entry is switched on: desktops' own "startup apps" settings switch one off by adding
@@ -661,7 +661,7 @@ mod tests {
     fn the_autostart_entry_quotes_the_program() {
         let e = autostart_entry("/home/kai/Apps/Roamies 0.1.33.AppImage").expect("an entry");
         assert!(e.starts_with("[Desktop Entry]\nType=Application\nName=G.R.I.F.F.I.N.\n"));
-        assert!(e.contains("\nExec=\"/home/kai/Apps/Roamies 0.1.33.AppImage\"\n"), "{e}");
+        assert!(e.contains("\nExec=\"/home/kai/Apps/Roamies 0.1.33.AppImage\" --hidden\n"), "{e}");
         assert_eq!(exec_quoted("/usr/bin/roamies").as_deref(), Some("\"/usr/bin/roamies\""));
         // Characters a shell or the desktop would act on stay literal.
         assert_eq!(exec_quoted("/opt/a$b/50%/q\"t/b`t").as_deref(), Some("\"/opt/a\\\\$b/50%%/q\\\\\"t/b\\\\`t\""));

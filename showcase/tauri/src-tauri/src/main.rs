@@ -747,43 +747,67 @@ fn intro_at_tray(app: &AppHandle, tray: Option<tauri::Rect>, text: &str) {
 
 // ---------- menu bar icon ----------
 
-/// The "Wave" icon: the Sidekick waving a floating mitt, as a 12×12 LED grid.
-const TRAY_ART: [&str; 12] = [
-    "............",
-    "..........#.",
-    ".........###",
-    "..........#.",
-    "..####......",
-    ".######.....",
-    "##.##.##....",
-    "##.##.##....",
-    "########....",
-    ".######.....",
-    "..####......",
-    "............",
-];
-
-/// Renders the grid as LED dots (2 px on a 3 px pitch, 36 px = 18 pt at 2x). Black on transparent, used
-/// as a template image so macOS tints it for light, dark and highlighted menu bars.
 fn tray_image() -> tauri::image::Image<'static> {
-    const PITCH: usize = 3;
-    const DOT: usize = 2;
-    let n = TRAY_ART.len() * PITCH;
-    let mut rgba = vec![0u8; n * n * 4];
-    for (y, row) in TRAY_ART.iter().enumerate() {
-        for (x, c) in row.chars().enumerate() {
-            if c != '#' {
-                continue;
-            }
-            for dy in 0..DOT {
-                for dx in 0..DOT {
-                    let i = ((y * PITCH + dy) * n + x * PITCH + dx) * 4;
-                    rgba[i + 3] = 255;
-                }
-            }
-        }
+    // The approved 32 px tray PNG, decoded to RGBA for Tauri's in-memory image API.
+    tauri::image::Image::new(include_bytes!("../icons/tray-32.rgba"), 32, 32)
+}
+
+const SPLASH_LABEL: &str = "griffin-splash";
+static SPLASH_ACTIVE: AtomicBool = AtomicBool::new(false);
+static AFTER_SPLASH_GUIDE: Mutex<Option<Option<String>>> = Mutex::new(None);
+
+fn startup_splash(app: &AppHandle) {
+    if std::env::args().skip(1).any(|arg| arg == "--hidden") {
+        return;
     }
-    tauri::image::Image::new_owned(rgba, n as u32, n as u32)
+    SPLASH_ACTIVE.store(true, Ordering::SeqCst);
+    let result = WebviewWindowBuilder::new(app, SPLASH_LABEL, WebviewUrl::App("griffin/splash.html".into()))
+        .title("G.R.I.F.F.I.N.")
+        .inner_size(320.0, 320.0)
+        .center()
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .always_on_top(true)
+        .resizable(false)
+        .skip_taskbar(true)
+        .build();
+    if let Err(error) = result {
+        eprintln!("startup animation: {error}");
+        splash_finish_inner(app);
+        return;
+    }
+    // A missing webview callback must never block the application.
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(8));
+        let next = app.clone();
+        let _ = app.run_on_main_thread(move || splash_finish_inner(&next));
+    });
+}
+
+fn splash_finish_inner(app: &AppHandle) {
+    let guide = {
+        let mut guide = AFTER_SPLASH_GUIDE.lock().unwrap();
+        if !SPLASH_ACTIVE.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        guide.take()
+    };
+    if let Some(window) = app.get_webview_window(SPLASH_LABEL) {
+        let _ = window.destroy();
+    }
+    if let Some(mode) = guide {
+        open_onboarding(app, mode.as_deref());
+    }
+}
+
+#[tauri::command]
+fn splash_finish(app: AppHandle, window: WebviewWindow) {
+    if window.label() == SPLASH_LABEL {
+        let next = app.clone();
+        let _ = app.run_on_main_thread(move || splash_finish_inner(&next));
+    }
 }
 
 // ---------- panel ----------
@@ -1929,7 +1953,7 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
             (false, false, false)
         } else {
             match set {
-                Some(true) => { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Roamies", "/t", "REG_SZ", "/d", &v, "/f"]); }
+                Some(true) => { let v = format!("\"{}\" --hidden", exe.display()); reg(&["add", KEY, "/v", "Roamies", "/t", "REG_SZ", "/d", &v, "/f"]); }
                 Some(false) => { reg(&["delete", KEY, "/v", "Roamies", "/f"]); }
                 None => {}
             }
@@ -2034,7 +2058,16 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 to_onboarding(app, m);
             }
         }
-        Some("onboarding") => open_onboarding(app, msg.get("mode").and_then(Value::as_str)),
+        Some("onboarding") => {
+            let mode = msg.get("mode").and_then(Value::as_str);
+            let mut pending = AFTER_SPLASH_GUIDE.lock().unwrap();
+            if SPLASH_ACTIVE.load(Ordering::SeqCst) {
+                *pending = Some(mode.map(str::to_owned));
+            } else {
+                drop(pending);
+                open_onboarding(app, mode);
+            }
+        }
         Some("keybinds") => {
             for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list")] {
                 if let Some(accel) = msg.get(which).and_then(Value::as_str) {
@@ -2138,6 +2171,9 @@ fn cli_action(args: &[String]) -> Option<&'static str> {
 /// Roamie and, on Windows and Linux, opens the panel: Windows 11 hides a new tray icon behind the ^ arrow and many
 /// Linux desktops show none, so opening Roamies again from the Start menu or the app list is the way in.
 fn second_launch(app: &AppHandle, args: &[String]) {
+    if args.iter().skip(1).any(|arg| arg == "--hidden") {
+        return;
+    }
     match cli_action(args) {
         Some("summon") => to_overlays(app, &json!({ "kind": "summon" })),
         Some("panel") => show_panel(app, None, false),
@@ -2168,7 +2204,7 @@ fn main() {
         .manage(TalkChord(Mutex::new(vec!["control".into(), "option".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
+        .invoke_handler(tauri::generate_handler![splash_finish, buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                 let paths: Vec<_> = paths.iter().take(5).map(|path| path.to_str().unwrap_or("")).collect();
@@ -2192,7 +2228,7 @@ fn main() {
             let quit = MenuItem::with_id(app, "quit", "Quit G.R.I.F.F.I.N.", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&starting, &quit])?;
             // Left click opens the panel; right click shows the short menu.
-            let mut tray = TrayIconBuilder::with_id("roamies")
+            let tray = TrayIconBuilder::with_id("roamies")
                 .tooltip("G.R.I.F.F.I.N.")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -2202,14 +2238,8 @@ fn main() {
                     }
                 });
             #[cfg(target_os = "macos")]
-            {
-                tray = tray.icon(tray_image()).icon_as_template(true);
-            }
-            #[cfg(not(target_os = "macos"))]
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
-            }
-            tray.build(app)?;
+            let tray = tray.icon_as_template(true);
+            tray.icon(tray_image()).build(app)?;
 
             init_hotkeys(app.handle());
             if let Err(e) = set_hotkey(0, "Control+Alt+KeyS") {
@@ -2227,6 +2257,7 @@ fn main() {
             snapshot::watch_screenshots(app.handle().clone());
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
+            startup_splash(app.handle());
             spawn_sidecar(app.handle());
             Ok(())
         })
