@@ -95,6 +95,63 @@ test('Griffin Core C1-C6 with local memory and a mock search tool', async () => 
   // C6: no personal-belief phrase leaks even when split across provider chunks.
   const filter = coreResponseFilter(options.onEvent);
   const reply = ['Based on cost, I per', 'sonally th', 'ink it is good. I believe', ' so.'].map((chunk) => filter.push(chunk)).join('') + filter.flush();
-  assert.equal(reply, 'Based on cost, The assessment is it is good. The assessment is so.');
-  assert.equal(timeline.filter(({ name }) => name === 'subjective_framing_rewritten').length, 2);
+  assert.equal(reply, 'Based on cost, it is good. I believe so.');
+  assert.equal(timeline.filter(({ name }) => name === 'subjective_framing_rewritten').length, 1);
+});
+
+test('classifies lookup intent, claims and references without sending local work to public search', async () => {
+  for (const text of ['Is Saturn a planet', 'Verify Mercury has no moons', 'Tokyo is in Japan, is that true?', 'Look up Saturn rings']) {
+    assert.deepEqual(classifyCoreTurn(text), { factual: true, relevant: true, publicQuestion: true }, text);
+  }
+  for (const text of ['How are you?', 'Can you open Firefox', 'Please write a note', 'Thanks!']) {
+    assert.equal(classifyCoreTurn(text).relevant, false, text);
+  }
+  assert.equal(classifyCoreTurn('Let?s revisit the project as we discussed').relevant, true);
+  assert.equal(classifyCoreTurn('Check whether my browser supports it').publicQuestion, false);
+  const chatMemory = createChatMemory(async () => []);
+  const facts = [{ text: 'The capital used a new flag. France changed its flag.',
+    source: { url: 'https://example.org' }, verificationStatus: 'verified' }];
+  assert.equal((await prepareCoreTurn('What is the capital of France', { chatMemory, facts })).coverage, false);
+  const events = [];
+  const timed = await prepareCoreTurn('Is Saturn a planet', {
+    chatMemory, facts: [], timeoutMs: 5, onEvent: (name) => events.push(name),
+    webSearch: (_, signal) => new Promise((resolve) => setTimeout(() => resolve(String(signal.aborted)), 30)),
+  });
+  assert.deepEqual(events, ['lookup_started', 'lookup_finished', 'web_search', 'web_search_failed']);
+  assert.match(timed.context, /evidence gap/);
+});
+
+test('resolves natural correction phrasing and flags ties', async () => {
+  const store = await import('../store.mjs');
+  const source = { type: 'user_correction', sessionId: '20261130-010000-abcdef' };
+  const events = [];
+  const options = { userName: 'Ann', source, onEvent: (name) => events.push(name) };
+  const browser = await store.addFact('Ann uses Chrome.');
+  await store.addFact('Ann uses Obsidian.');
+  assert.equal(await applyCoreCorrection('I switched to Firefox.', store.listFacts(), options), null);
+  assert.equal(events.at(-1), 'correction_needs_clarification');
+  assert.equal((await applyCoreCorrection('I switched to Firefox.', store.listFacts(), {
+    ...options, previous: 'What Chrome browser profile do I use?',
+  })).id, browser.id);
+  assert.equal((await applyCoreCorrection('No, actually, I use Vivaldi, not Firefox.', store.listFacts(), options)).id, browser.id);
+  assert.equal((await applyCoreCorrection("I don't use Vivaldi anymore, I use Safari.", store.listFacts(), options)).id, browser.id);
+  assert.equal((await applyCoreCorrection("That's wrong, it's Brave.", store.listFacts(), {
+    ...options, previous: 'We were talking about Safari',
+  })).text, 'Ann uses Brave.');
+});
+
+test('checks provenance and subjective phrasing before both reply consumers', () => {
+  const events = [];
+  const filter = coreResponseFilter((name) => events.push(name), { request: 'Which paint is better? Give an assessment.' });
+  filter.setEvidence([{ text: 'Blue glaze lasts longer.', verificationStatus: 'inferred' }]);
+  const chunks = ['In my op', 'inion, matte is better. I feel glossy is worse. ',
+    'I love satin. I personally believe eggshell is good. I think so. I think you meant matte. ',
+    'Blue glaze lasts longer. It is confirmed by https://invented.example.'];
+  const reply = chunks.map((chunk) => filter.push(chunk)).join('') + filter.flush();
+  assert.match(reply, /Matte is better\. Glossy is worse\. A strength worth considering is satin\. Eggshell is good\./);
+  assert.match(reply, /I think so\. I think you meant matte\./);
+  assert.match(reply, /Inference.*Blue glaze lasts longer/);
+  assert.match(reply, /verify that claim/);
+  assert.doesNotMatch(reply, /invented\.example|In my opinion|I feel|I love|I personally/);
+  assert.equal(events.filter((name) => name === 'provenance_guarded').length, 2);
 });

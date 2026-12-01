@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { createAppEvents } from '../app-events.mjs';
+import { createAppEvents, publishCoreEvent } from '../app-events.mjs';
 
 const inbox = new Map();
 const stream = createAppEvents((source, message) => {
@@ -54,3 +54,11 @@ restarted.subscribe('panel', subscriptions.at(-1));
 restarted.publish('agent.state', { agentId: 'agent', status: 'working' });
 assert.deepEqual(delivered.slice(-2).map((m) => m.epoch), ['two', 'two']);
 console.log('app event stream tests: passed');
+
+const coreMessages = [];
+const coreStream = createAppEvents((_, event) => coreMessages.push(event));
+coreStream.subscribe('overlay', { requestId: 'subscribe-core' });
+publishCoreEvent(coreStream.publish, 'lookup_finished', { facts: 2, excerpts: 1, coverage: false, needsWeb: true, text: 'private' }, 'turn-core');
+assert.equal(coreMessages.at(-1).kind, 'core.lookup_finished');
+assert.equal(coreMessages.at(-1).turnId, 'turn-core');
+assert.deepEqual(coreMessages.at(-1).payload, { facts: 2, excerpts: 1, coverage: false, needsWeb: true });

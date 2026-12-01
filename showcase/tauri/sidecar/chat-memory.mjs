@@ -282,5 +282,11 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
     if (rev !== revision) return get(id);
     return buildNodes(sessions.filter((session) => session.id === sessionId)).find((node) => node.id === id) ?? null;
   }
-  return { search, get, invalidate, async update(id) { invalidate(id); await index(); } };
+  async function recent(limit) {
+    const { disk, searchable } = await index();
+    const rows = disk?.nodes ?? searchable;
+    return [...rows.values()].map(({ summary }) => summary)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, limit);
+  }
+  return { search, get, recent, invalidate, async update(id) { invalidate(id); await index(); } };
 }

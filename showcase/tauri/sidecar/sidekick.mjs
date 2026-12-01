@@ -60,7 +60,7 @@ import { createChatMemory } from './chat-memory.mjs';
 import { applyCoreCorrection, coreResponseFilter, coreRules, formatCoreFact, prepareCoreTurn } from './griffin-core.mjs';
 import { createAttachments } from './attachments.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
-import { createAppEvents } from './app-events.mjs';
+import { createAppEvents, publishCoreEvent } from './app-events.mjs';
 import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
 import { createPlayback } from './playback.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
@@ -1641,7 +1641,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   else if (voice) playback.begin(turnId, voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
   let stalled = false, watch = null, learnAfter = false, rated = false, learn = null;
-  const onCoreEvent = (event, details) => logLine('griffin_core', { event, turnId, ...details });
+  let correctionNeedsClarification = false;
+  const onCoreEvent = (event, details) => {
+    if (event === 'correction_needs_clarification') correctionNeedsClarification = true;
+    publishCoreEvent((kind, payload) => {
+      logLine('griffin_core', { event, turnId, ...payload });
+      appEvents.publish(kind, payload, turnId);
+    }, event, details, turnId);
+  };
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1659,7 +1666,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (drop && t.trim()) trimNext = true; else if (t) showText(t);
     };
     const cues = voice ? new CueFilter() : null; // voice cues are for the voice only, never shown
-    const filter = coreResponseFilter(onCoreEvent);
+    const filter = coreResponseFilter(onCoreEvent, { request: text });
     const echo = new EchoFilter(); // tool calls written out as text never reach the screen or the voice
     const reply = new ReplyStream((ev) => {
       if (spoken && ev.type === 'emote') spoken.emote(ev.action);
@@ -1710,22 +1717,29 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     };
     const ctl = controller;
     if (turnWords && !retrying) {
-      const corrected = !agentish && /^(?:actually|correction|no)[, :]/i.test(turnWords) && await applyCoreCorrection(turnWords, listFacts(), {
+      const corrected = !agentish && await applyCoreCorrection(turnWords, listFacts(), {
+        previous: session.messages.filter((message) => message.role === 'user' && !isSummary(message))
+          .slice(-2).map((message) => stripNote(textOf(message.content))).join(' '),
         userName, source: { type: 'user_correction', sessionId: session.id, ...(turnId && { nodeId: turnId }) }, onEvent: onCoreEvent,
       });
-      await nextMessageLearn(turnWords, !!corrected);
+      await nextMessageLearn(turnWords, !!corrected || correctionNeedsClarification);
     }
+    const responseFacts = pickFacts(turnWords || text);
+    let responseSources = [];
     if (turnWords && !agentish) {
       const web = tools.find(({ name }) => name === 'web_search');
       const research = await prepareCoreTurn(turnWords, {
-        chatMemory, onEvent: onCoreEvent, signal: ctl.signal, hasAttachment: !!image || files.length > 0,
-        webSearch: web && qwen.mode === 'live' ? (args, signal) =>
-          web.execute(args, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) }) : undefined,
+        chatMemory, facts: responseFacts, onEvent: onCoreEvent, signal: ctl.signal, hasAttachment: !!image || files.length > 0,
+        webSearch: web && config.provider === 'qwen' && qwen.mode === 'live'
+          ? (args, signal) => web.execute(args, { signal }) : undefined,
       });
       coreContext = research.context;
+      responseSources = research.researchSources ?? [];
+      if (correctionNeedsClarification) coreContext += ' Ask which saved fact the correction refers to before updating memory.';
     }
     ctl.signal.throwIfAborted();
     watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
+    filter.setEvidence(responseFacts, responseSources);
     const events = agent.prompt(content);
     const input = agent.getMessages().findLast((message) => message.role === 'user');
     if (share && input) Object.assign(input, { griffinTurnId: turnId, griffinAt: use.t, griffinChars: text.length });
@@ -1780,6 +1794,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
         if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
       } else if (e.type === 'tool_call_end') {
+        if (['web_search', 'web_fetch'].includes(toolNames.get(e.toolCallId)) && !e.isError) filter.addResearch(e.result);
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
         activity.end(e.toolCallId, e.isError); panel();

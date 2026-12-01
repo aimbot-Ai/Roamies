@@ -54,3 +54,25 @@ export function createAppEvents(deliver, { epoch = randomUUID(), now = Date.now,
 
   return { subscribe, publish, broadcast, send };
 }
+
+const CORE_FIELDS = {
+  lookup_started: ['factual'],
+  lookup_finished: ['facts', 'excerpts', 'coverage', 'needsWeb'],
+  history_unavailable: [],
+  web_search: [],
+  web_search_failed: [],
+  correction_saved: ['count'],
+  correction_needs_clarification: ['candidates'],
+  subjective_framing_rewritten: [],
+  provenance_guarded: [],
+};
+
+export function publishCoreEvent(publish, event, details, turnId) {
+  if (!Object.hasOwn(CORE_FIELDS, event)) return;
+  const payload = {};
+  for (const key of CORE_FIELDS[event]) {
+    const value = details[key];
+    if (typeof value === 'boolean' || Number.isSafeInteger(value)) payload[key] = value;
+  }
+  publish(`core.${event}`, payload, turnId);
+}

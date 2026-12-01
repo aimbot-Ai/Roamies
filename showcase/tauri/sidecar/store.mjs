@@ -95,7 +95,7 @@ function withSessions(run) {
 }
 
 export const saveSession = (s) => (s?.messages.length ? withSessions(() =>
-  writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: () => sessionsChanged(s.id) })) : Promise.resolve());
+  deletedSessions.has(s.id) ? undefined : writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: () => sessionsChanged(s.id) })) : Promise.resolve());
 
 const ARCHIVE = path.join(SESSIONS, 'archive');
 const foldedName = (name) => name.replace(/\.json$/, '.folded.jsonl');
@@ -184,6 +184,7 @@ export function deleteSession(id) {
 export function archiveFolded(id, messages) {
   if (!messages.length || !SESSION_FILE.test(`${id}.json`)) return Promise.resolve();
   return withSessions(async () => {
+    if (deletedSessions.has(id)) return;
     await fs.mkdir(SESSIONS, { recursive: true, mode: 0o700 });
     const at = Date.now();
     await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
