@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { knowledgeWords, writeJson } from './store.mjs';
 import { redact } from './diagnostics.mjs';
+import { modeOf } from './modes.mjs';
 import { provisionalRelationshipProvider } from './relationship-provider.mjs';
 
 const MAX_NODES = 1200;
@@ -105,7 +106,7 @@ function buildNodes(sessions, relationshipProvider) {
       const turnAt = recorded ? epochMs(source.griffinAt) : null;
       const node = {
         id, startedAt: turnAt ?? epochMs(session.startedAt), updatedAt: turnAt ?? epochMs(session.lastActiveAt),
-        dateSource: turnAt == null ? 'session' : 'turn',
+        dateSource: turnAt == null ? 'session' : 'turn', mode: modeOf({ mode: source.griffinMode }),
         archivedAt: epochMs(source.at), title: text.slice(0, 100), snippet: (turns.at(-1)?.text ?? text).slice(0, 240),
         contextRefs: [{ type: 'conversation', id: session.id }],
         turns, connections: [],
@@ -120,7 +121,7 @@ function buildNodes(sessions, relationshipProvider) {
 }
 
 const sessionName = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
-const indexVersion = 1;
+const indexVersion = 2;
 const statKey = async (file) => {
   try {
     const { size, mtimeMs, ctimeMs } = await fs.stat(file);

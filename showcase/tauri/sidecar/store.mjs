@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createPinpointStore, createPlacement, migrateAnchors, provisionalPinpointExtractor } from './pinpoints.mjs';
 import { mapPly } from './ply-region-map.mjs';
 import { createUnifiedSearch, memorySearchRows } from './unified-search.mjs';
+import { DEFAULT_MODE } from './modes.mjs';
 import { annotatePinpoints, provisionalRelationshipProvider as relationshipProvider } from './relationship-provider.mjs';
 
 // Everything lives in one visible Roamies folder in their home: agents' work, skills, and app data in DIR (Roamies/Data).
@@ -79,7 +80,7 @@ const stamp = (d) => {
 
 export function newSession(provider, model) {
   const now = new Date();
-  return { version: 1, id: `${stamp(now)}-${randomBytes(3).toString('hex')}`, startedAt: now.getTime(), lastActiveAt: now.getTime(), provider, model, messages: [] };
+  return { version: 1, id: `${stamp(now)}-${randomBytes(3).toString('hex')}`, startedAt: now.getTime(), lastActiveAt: now.getTime(), provider, model, mode: DEFAULT_MODE, messages: [] };
 }
 
 export async function loadLatestSession() {
@@ -169,6 +170,36 @@ export function pruneSessions({ activeSessions, onError = (error) => console.err
       } finally { await sessionsChanged(id); }
     }
     return { failed };
+  });
+}
+
+const sessionFile = async (name) => [SESSIONS, ...await archiveDirs(name.slice(0, -5))]
+  .map((dir) => path.join(dir, name)).find((file) => existsSync(file));
+const readSession = (file) => {
+  const s = file ? readJson(file) : null;
+  return s?.version === 1 && Array.isArray(s.messages) ? s : null;
+};
+
+/** A session on disk, active or archived, or null. */
+export async function loadSession(id) {
+  const name = `${id}.json`;
+  if (!SESSION_FILE.test(name)) return null;
+  return withSessions(async () => (deletedSessions.has(id) ? null : readSession(await sessionFile(name))));
+}
+
+/** Changes a session where it lies on disk; change(session) edits it in place. False when there is none. A session that
+ *  is open in the app is changed there and saved with saveSession instead. */
+export async function updateSession(id, change) {
+  const name = `${id}.json`;
+  if (!SESSION_FILE.test(name)) return false;
+  return withSessions(async () => {
+    const file = deletedSessions.has(id) ? null : await sessionFile(name);
+    const s = readSession(file);
+    if (!s) return false;
+    const before = JSON.stringify(s);
+    change(s);
+    if (JSON.stringify(s) !== before) await writeJson(file, s, { strict: true, afterWrite: () => sessionsChanged(id) });
+    return true;
   });
 }
 

@@ -26,7 +26,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   addFact, capturePinpoint, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold, searchMemory,
-  touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, onMemoryWrite, openCommitments, pinpointIdsFor, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
+  touchFacts, forDisk, forProvider, loadLatestSession, loadSession, newSession, updateSession, onSessionChange, onMemoryWrite, openCommitments, pinpointIdsFor, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
@@ -63,6 +63,7 @@ import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents, publishCoreEvent } from './app-events.mjs';
 import { coreActivity, toolActivity } from './cognitive-activity.mjs';
 import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
+import { createModeControl, createModeOptions, toolsFor } from './modes.mjs';
 import { createPlayback } from './playback.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
 import { QWEN_PROVIDER, QWEN_MODEL_ID, activeModelProvider, registerQwen, resolveQwen } from './qwen.mjs';
@@ -963,12 +964,12 @@ const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OP
 // { block, sig } where sig names the memory section it carries (null: none), relies the one it leaves to an older message.
 const liveBlocks = new Map();
 const sigOf = (t) => createHash('sha256').update(t).digest('hex').slice(0, 8);
+const textOf = (c) => (typeof c === 'string' ? c : (c ?? []).map((p) => p.text ?? '').join(' '));
 /** Puts each request's live block on it: the newest gets one made now, older ones keep theirs. */
 function withLive(msgs) {
   let last = -1;
   for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { last = i; break; }
   if (last < 0) return msgs;
-  const textOf = (c) => (typeof c === 'string' ? c : (c ?? []).map((p) => p.text ?? '').join(' '));
   const cleanOf = (m) => (typeof m.content === 'string' ? stripLive(m.content)
     : m.content.map((p, j) => (j === 0 && p.type === 'text' ? { ...p, text: stripLive(p.text) } : p)));
   const keyOf = (c) => textOf(c).slice(0, 300);
@@ -1022,10 +1023,19 @@ let session = null;
 // The last conversation: it carries on until New conversation (old turns are folded into a summary, not cut off).
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
+// Chat or work (modes.mjs): the mode a turn started in holds until it ends.
+const openSession = (id) => (id == null ? session : [session, beforeIntro].find((s) => s?.id === id));
+const modes = createModeControl({
+  live: openSession, stored: loadSession, save: saveSession, update: updateSession, publish: appEvents.publish,
+});
+const modeOptions = createModeOptions({ read: () => config.modes });
+let turnMode = null;
+const modeNow = () => modeOptions(turnMode ?? modes.effective(session));
+let agentToolAccess = null;
 const BUDGET_CAP = 120_000;
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
-const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
+const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : modeNow().contextBudgetTokens ?? BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
 // Claude Code's session for this conversation, so a rebuilt agent continues it instead of starting over.
 let ccResume = null;
 const claudeCode = claudeCodeInstaller({
@@ -1089,11 +1099,13 @@ function makeAgent(cc) {
   const prior = forProvider(session?.messages ?? [], session?.provider, config.provider);
   if (session) { session.provider = config.provider; session.model = config.model; }
   agentRoute = cc ? 'claude-code' : 'api';
+  const options = modeNow();
+  agentToolAccess = JSON.stringify(options.toolAccess);
   const common = {
     model: config.model,
     system: system(),
     priorMessages: prior,
-    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
+    tools: toolsFor(config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools, options),
     maxTurns: config.lite ? LITE_TURNS : 24,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
@@ -1540,6 +1552,7 @@ async function readyAgent() {
   if (!session) { session = newSession(config.provider, config.model); liveBlocks.clear(); agent = null; archiveSessions(); }
   if (agentStale && agent) { agent = null; }
   agentStale = false;
+  if (agent && JSON.stringify(modeNow().toolAccess) !== agentToolAccess) agent = null; // another mode's tools
   let cc;
   try { cc = await claudeCodeRoute(); } catch (e) { return aloud(problem('reply', e, { who: PROVIDER_LABELS[config.provider] })); }
   if (agent && agentRoute !== (cc ? 'claude-code' : 'api')) agent = null; // signed in or out of Claude meanwhile
@@ -1622,11 +1635,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const handoff = routeForTurn(turnWords || '(system)');
   if (retrying) retryInfo = null;
   const share = !intro && !!turnId;
-  if (share) appEvents.publish('turn.started', { source }, turnId);
+  const mode = turnMode = modes.effective(session);
+  if (share) appEvents.publish('turn.started', { source, mode }, turnId);
   const notReady = await readyAgent();
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
-  if (notReady) { endLive('not ready');
+  if (notReady) { endLive('not ready'); turnMode = null;
     if (share) appEvents.publish('turn.finished', { outcome: 'error' }, turnId);
     return say(notReady, 'concerned');
   }
@@ -1750,7 +1764,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       });
       await nextMessageLearn(turnWords, !!corrected || correctionNeedsClarification);
       if (!corrected && !correctionNeedsClarification && !agentish) {
-        await capturePinpoint({ text: turnWords, source: { sessionId: session.id, nodeId: turnId }, projectIds: context.projectIds });
+        await capturePinpoint({ text: turnWords, source: { sessionId: session.id, nodeId: turnId }, projectIds: context.projectIds, mode, extractionDetail: modeNow().extractionDetail });
       }
     }
     const responseFacts = pickFacts(turnWords || text);
@@ -1773,7 +1787,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     filter.setEvidence(responseFacts, responseSources);
     const events = agent.prompt(content);
     const input = agent.getMessages().findLast((message) => message.role === 'user');
-    if (share && input) Object.assign(input, { griffinTurnId: turnId, griffinAt: use.t, griffinChars: text.length });
+    if (share && input) Object.assign(input, { griffinTurnId: turnId, griffinAt: use.t, griffinChars: text.length, griffinMode: mode });
     const addText = (t) => {
       if (launched) return;
       if (hold != null) { hold += t; return; }
@@ -1901,7 +1915,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     turnActivity('frontal_lobe', 'thinking', 'end');
     coreContext = '';
     if (share) appEvents.publish('turn.finished', { outcome: stalled || lastFailed ? 'error' : controller.signal.aborted ? 'cancelled' : 'ok' }, turnId);
-    busy = false; turnVoice = null; turnImage = null;
+    busy = false; turnVoice = null; turnImage = null; turnMode = null;
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
@@ -3266,6 +3280,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (deleted) { syncSoon(); menu(); }
       reply({ deleted });
     }, () => reply({ errorCode: 'memory_unavailable' }));
+  }
+  else if ((m.type === 'session_mode_get' || m.type === 'session_mode_set') && typeof m.source === 'string' &&
+      typeof m.requestId === 'string' && m.requestId.length <= 80 && (m.sessionId == null || typeof m.sessionId === 'string')) {
+    const reply = (result) => appEvents.send(m.source, { type: `${m.type}_result`, requestId: m.requestId, ...result });
+    resumed.then(() => {
+      if (m.type === 'session_mode_get') return modes.get(m.sessionId);
+      if (m.sessionId == null && !session) session = newSession(config.provider, config.model); // set before the first turn
+      return modes.set(m.sessionId, m.mode);
+    }).then(reply, () => reply({ errorCode: 'write_failed' }));
   }
   else if (m.type === 'neural_search' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     const reply = (result) => appEvents.send(m.source, { type: 'neural_search_result', requestId: m.requestId, ...result });
