@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { knowledgeWords, writeJson } from './store.mjs';
 import { redact } from './diagnostics.mjs';
+import { provisionalRelationshipProvider } from './relationship-provider.mjs';
 
 const MAX_NODES = 1200;
 const PAGE_SIZE = 20;
@@ -85,7 +86,7 @@ function merge(older, newer) {
   return [...older, ...newer.slice(overlap)];
 }
 
-function buildNodes(sessions) {
+function buildNodes(sessions, relationshipProvider) {
   const nodes = [];
   for (const session of sessions) {
     if (!session?.id || session.kind === 'intro' || !Array.isArray(session.messages)) continue;
@@ -109,10 +110,7 @@ function buildNodes(sessions) {
         contextRefs: [{ type: 'conversation', id: session.id }],
         turns, connections: [],
       };
-      if (previous) {
-        previous.connections.push({ type: 'same_conversation', nodeId: node.id, evidence: session.id });
-        node.connections.push({ type: 'same_conversation', nodeId: previous.id, evidence: session.id });
-      }
+      if (previous) relationshipProvider.conversationPair(previous, node, session.id);
       previous = node;
       nodes.push(node);
     }
@@ -130,7 +128,7 @@ const statKey = async (file) => {
   } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 };
 
-function diskIndex(dataDir, limit) {
+function diskIndex(dataDir, limit, relationshipProvider) {
   const root = path.join(dataDir, 'sessions');
   const cache = path.join(dataDir, 'chat-search-v1');
   const locations = new Map();
@@ -155,15 +153,15 @@ function diskIndex(dataDir, limit) {
 
   async function update(name) {
     const dirs = locations.get(name) ?? [root, path.join(root, 'archive', name.slice(0, -5))];
-    const fingerprint = hash(await Promise.all(dirs.map(async (dir) => [
+    const fingerprint = hash([relationshipProvider.version, await Promise.all(dirs.map(async (dir) => [
       path.relative(root, dir), await statKey(path.join(dir, name)),
       await statKey(path.join(dir, name.replace(/\.json$/, '.folded.jsonl'))),
-    ])));
+    ]))]);
     const file = path.join(cache, name);
     let record = await readRecord(name, fingerprint);
     if (!record) {
       const sessions = (await Promise.all([...dirs].reverse().map((dir) => readSessions(dir, name)))).flat();
-      const rows = [...new Map(buildNodes(sessions).map((node) => [node.id, node])).values()];
+      const rows = [...new Map(buildNodes(sessions, relationshipProvider).map((node) => [node.id, node])).values()];
       record = { version: indexVersion, fingerprint, nodes: rows, checksum: hash(rows) };
       if (rows.length) await writeJson(file, record, { strict: true });
       else await fs.unlink(file).catch((error) => { if (error.code !== 'ENOENT') throw error; });
@@ -223,29 +221,16 @@ function diskIndex(dataDir, limit) {
   };
 }
 
-function connectTopics(node, { nodes, topics }) {
-  const session = node.contextRefs[0].id;
-  const scores = new Map();
-  for (const term of nodes.get(node.id)?.terms ?? []) {
-    const posting = topics.get(term);
-    if (posting.size > 100) continue;
-    for (const id of posting) {
-      if (nodes.get(id).summary.contextRefs[0].id !== session) scores.set(id, (scores.get(id) ?? 0) + 1);
-    }
-  }
-  const links = [...scores].filter(([, score]) => score >= 2)
-    .sort(([a, scoreA], [b, scoreB]) => scoreB - scoreA || a.localeCompare(b)).slice(0, 8);
-  return { ...node, connections: [...node.connections, ...links.map(([nodeId]) => ({
-    type: 'shared_topic', nodeId, evidence: nodes.get(nodeId).summary.contextRefs[0].id,
-  }))] };
+function connectTopics(node, disk, provider) {
+  return { ...node, connections: [...node.connections, ...provider.topicLinks(node, disk)] };
 }
 
-export function createChatMemory(load, { dataDir, activeNodes = Number(process.env.GRIFFIN_ACTIVE_NODES || MAX_NODES) } = {}) {
+export function createChatMemory(load, { dataDir, activeNodes = Number(process.env.GRIFFIN_ACTIVE_NODES || MAX_NODES), relationshipProvider = provisionalRelationshipProvider } = {}) {
   const hotLimit = Number.isSafeInteger(activeNodes) && activeNodes > 0 ? activeNodes : MAX_NODES;
   let revision = 0, current, queued = Promise.resolve();
   const changed = new Set();
   const cursorEpoch = randomUUID();
-  const refresh = dataDir && diskIndex(dataDir, hotLimit);
+  const refresh = dataDir && diskIndex(dataDir, hotLimit, relationshipProvider);
   const invalidate = (id = null) => { revision++; changed.add(id); current = null; };
   async function index() {
     const rev = revision;
@@ -256,7 +241,7 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
       queued = current.catch(() => { changed.add(null); });
     }
     current ??= Promise.resolve().then(load).then((sessions) => {
-      const nodes = buildNodes(sessions);
+      const nodes = buildNodes(sessions, relationshipProvider);
       const hot = new Map(nodes.slice(0, hotLimit).map((node) => [node.id, node]));
       const searchable = new Map(nodes.map(({ turns, ...summary }) => [
         summary.id, { summary, text: turns.map((turn) => turn.text).join('\n').toLowerCase() },
@@ -288,7 +273,7 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
     }
     matches.sort((a, b) => b.score - a.score || (b.node.updatedAt ?? 0) - (a.node.updatedAt ?? 0) || a.node.id.localeCompare(b.node.id));
     return {
-      items: matches.slice(offset, offset + PAGE_SIZE).map(({ node }) => data.disk ? connectTopics(node, data.disk) : node),
+      items: matches.slice(offset, offset + PAGE_SIZE).map(({ node }) => data.disk ? connectTopics(node, data.disk, relationshipProvider) : node),
       ...(offset + PAGE_SIZE < matches.length ? { nextCursor: `${token}.${offset + PAGE_SIZE}` } : {}),
     };
   }
@@ -302,9 +287,9 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
         invalidate(name.slice(0, -5));
         const refreshed = (await index()).disk;
         const repaired = await refreshed.get(id);
-        return repaired ? connectTopics(repaired, refreshed) : null;
+        return repaired ? connectTopics(repaired, refreshed, relationshipProvider) : null;
       }
-      return row ? connectTopics(row, disk) : null;
+      return row ? connectTopics(row, disk, relationshipProvider) : null;
     }
     if (hot.has(id)) return hot.get(id);
     const row = searchable.get(id);
@@ -312,7 +297,7 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
     const sessionId = row.summary.contextRefs[0].id;
     const sessions = await load();
     if (rev !== revision) return get(id);
-    return buildNodes(sessions.filter((session) => session.id === sessionId)).find((node) => node.id === id) ?? null;
+    return buildNodes(sessions.filter((session) => session.id === sessionId), relationshipProvider).find((node) => node.id === id) ?? null;
   }
   async function recent(limit) {
     const { disk, searchable } = await index();

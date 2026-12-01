@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createPinpointStore, createPlacement, provisionalPinpointExtractor } from './pinpoints.mjs';
 import { mapPly } from './ply-region-map.mjs';
 import { createUnifiedSearch, memorySearchRows } from './unified-search.mjs';
+import { annotatePinpoints, provisionalRelationshipProvider as relationshipProvider } from './relationship-provider.mjs';
 
 // Everything lives in one visible Roamies folder in their home: agents' work, skills, and app data in DIR (Roamies/Data).
 export const roamiesRoot = () => roamiesDir();
@@ -603,7 +604,7 @@ function factView(fact) {
     updatedAt: fact.updatedAt ?? fact.createdAt ?? null,
     verificationStatus: verification.has(fact.verificationStatus) ? fact.verificationStatus : 'unverified',
     corrections: { ...structuredClone(fact.corrections), history: structuredClone(history), count: fact.corrections?.count ?? history.length },
-    relationships: structuredClone(fact.relationships ?? []),
+    relationships: structuredClone((fact.relationships ?? []).map(relationshipProvider.legacy)),
   };
 }
 export const listFacts = () => loadMemory().facts.map(factView);
@@ -621,19 +622,11 @@ function factMetadata({ source, verificationStatus, relationships }) {
 
 const addRelationship = (fact, edge) => {
   const list = fact.relationships ??= [];
-  if (!list.some((item) => item.type === edge.type && item.id === edge.id && item.revision === edge.revision)) list.push(edge);
+  if (!list.some((item) => item.type === edge.type && item.id === edge.id && item.revision === edge.revision)) list.push(relationshipProvider.legacy(edge));
 };
 
 function linkFact(fact, source, corrected = false) {
-  if (source?.sessionId) addRelationship(fact, { type: corrected ? 'corrected_in' : 'learned_from', id: source.sessionId });
-  const words = knowledgeWords(fact.text);
-  for (const other of loadMemory().facts) {
-    if (other.id === fact.id) continue;
-    const shared = [...knowledgeWords(other.text)].filter((word) => words.has(word));
-    if (shared.length < 2) continue;
-    addRelationship(fact, { type: 'related', id: other.id });
-    addRelationship(other, { type: 'related', id: fact.id });
-  }
+  relationshipProvider.linkFact({ fact, facts: loadMemory().facts, source, corrected, tokenize: knowledgeWords, add: addRelationship });
 }
 
 function unlinkRelatedFacts(id) {
@@ -683,7 +676,12 @@ const pinpointStore = createPinpointStore({
   records: () => loadMemory().pinpoints,
   place: (...args) => (placePinpoint ??= installedPlacement())(...args),
 });
-export const listPinpoints = () => pinpointStore.list();
+function pinpointGraph(pinpoints = pinpointStore.list(), facts = loadMemory().facts, provider = relationshipProvider) {
+  const edges = provider.edges({ pinpoints, facts, tokenize: knowledgeWords });
+  return { edges, pinpoints: annotatePinpoints(pinpoints, edges) };
+}
+export const listPinpoints = () => pinpointGraph().pinpoints;
+export const listPinpointRelationships = () => pinpointGraph().edges;
 const neuralIndex = path.join(DIR, 'chat-search-v1', 'neural-memory.json');
 const neuralSearch = createUnifiedSearch({
   sources: () => memorySearchRows({ pinpoints: listPinpoints(), facts: listFacts(), place: placeFact }),

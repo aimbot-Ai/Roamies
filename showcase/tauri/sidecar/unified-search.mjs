@@ -17,7 +17,8 @@ export function memorySearchRows({ pinpoints, facts, place }) {
   const byFact = new Map(pinpoints.flatMap((pinpoint) => pinpoint.sources
     .filter(({ factId }) => factId).map(({ factId }) => [factId, pinpoint])));
   const rows = pinpoints.map((item) => ({
-    ...item, type: 'pinpoint', relatedIds: item.relatedIds ?? [],
+    ...item, type: 'pinpoint', relatedIds: [...(item.relatedIds ?? []),
+      ...item.sources.flatMap(({ factId, sessionId, nodeId }) => [factId, sessionId, nodeId].filter(Boolean))],
   }));
   for (const fact of facts) {
     const pinpoint = byFact.get(fact.id);
@@ -29,7 +30,8 @@ export function memorySearchRows({ pinpoints, facts, place }) {
       anchor: pinpoint?.anchor ?? place(fact.id, regionId),
       sources: [{ type: 'fact', factId: fact.id, ...(sessionId && { sessionId }), ...(nodeId && { nodeId }) }],
       projectIds: pinpoint?.projectIds, updatedAt: fact.updatedAt, verificationStatus: fact.verificationStatus,
-      relatedIds: (fact.relationships ?? []).flatMap(({ id, targetId, nodeId }) => [id, targetId, nodeId].filter(Boolean)),
+      relatedIds: [...(pinpoint ? [pinpoint.id, ...(pinpoint.relatedIds ?? [])] : []),
+        ...(fact.relationships ?? []).flatMap(({ id, targetId, nodeId }) => [id, targetId, nodeId].filter(Boolean))],
     });
   }
   return rows;
