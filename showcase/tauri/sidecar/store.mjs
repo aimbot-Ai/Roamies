@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createPinpointStore, createPlacement, provisionalPinpointExtractor } from './pinpoints.mjs';
 import { mapPly } from './ply-region-map.mjs';
+import { createUnifiedSearch, memorySearchRows } from './unified-search.mjs';
 
 // Everything lives in one visible Roamies folder in their home: agents' work, skills, and app data in DIR (Roamies/Data).
 export const roamiesRoot = () => roamiesDir();
@@ -347,7 +348,10 @@ const saveMemory = ({ purge = false } = {}) => {
   const snapshot = structuredClone(memory);
   return writeJson(MEMORY, snapshot, {
     strict: true,
-    afterWrite: () => writeJson(`${MEMORY}.bak`, snapshot, { strict: true }),
+    afterWrite: async () => {
+      await writeJson(`${MEMORY}.bak`, snapshot, { strict: true });
+      await neuralSearch.purge();
+    },
   });
 };
 
@@ -680,6 +684,17 @@ const pinpointStore = createPinpointStore({
   place: (...args) => (placePinpoint ??= installedPlacement())(...args),
 });
 export const listPinpoints = () => pinpointStore.list();
+const neuralIndex = path.join(DIR, 'chat-search-v1', 'neural-memory.json');
+const neuralSearch = createUnifiedSearch({
+  sources: () => memorySearchRows({ pinpoints: listPinpoints(), facts: listFacts(), place: placeFact }),
+  read() {
+    try { return JSON.parse(readFileSync(neuralIndex, 'utf8')); } catch { return null; }
+  },
+  write: (data) => writeJson(neuralIndex, data, { strict: true }),
+  remove: () => fs.rm(neuralIndex, { force: true }),
+});
+const placeFact = createPlacement();
+export const searchMemory = (options) => neuralSearch.search(options);
 export async function capturePinpoint(input) {
   loadMemory();
   if (memoryReadOnly || deletedSessions.has(input.source?.sessionId)) return null;

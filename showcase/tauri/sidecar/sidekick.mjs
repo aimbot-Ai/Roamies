@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, capturePinpoint, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
+  addFact, capturePinpoint, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold, searchMemory,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -3212,6 +3212,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (deleted) { syncSoon(); menu(); }
       reply({ deleted });
     }, () => reply({ errorCode: 'memory_unavailable' }));
+  }
+  else if (m.type === 'neural_search' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
+    const reply = (result) => appEvents.send(m.source, { type: 'neural_search_result', requestId: m.requestId, ...result });
+    const options = m.search && typeof m.search === 'object' && !Array.isArray(m.search) ? m.search : {};
+    searchMemory(options).then(reply, () => reply({ errorCode: 'memory_unavailable' }));
   }
   else if ((m.type === 'chat_search' || m.type === 'chat_node_get') && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     const { source, requestId } = m;

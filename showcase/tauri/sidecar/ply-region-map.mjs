@@ -15,10 +15,15 @@ export function mapPly(bytes, { expectedHash = skeleton.sha256, segmenter = regi
   const count = Number(/^element vertex ([1-9]\d*)$/.exec(lines[2])?.[1]);
   if (lines[0] !== 'ply' || lines[1] !== 'format binary_little_endian 1.0' || !Number.isSafeInteger(count) ||
       lines.slice(3, 6).join(',') !== 'property float x,property float y,property float z') throw new Error('Unsupported PLY vertex header');
-  const fields = lines.slice(6);
-  if (fields.at(-1) === 'element face 0') fields.pop();
+  const tail = lines.slice(6);
+  const face = tail.indexOf('element face 0');
+  const fields = face < 0 ? tail : tail.slice(0, face);
+  if (face >= 0 && tail.slice(face + 1).some((line) =>
+    !/^property list (?:uchar|uint8) (?:int|int32) vertex_ind(?:ex|ices)$/.test(line))) {
+    throw new Error('Unsupported PLY face header');
+  }
   const colors = fields.join(',');
-  if (colors && !/^property uchar red,property uchar green,property uchar blue(?:,property uchar alpha)?$/.test(colors)) {
+  if (colors && !/^property uchar (?:red|r),property uchar (?:green|g),property uchar (?:blue|b)(?:,property uchar (?:alpha|a))?$/.test(colors)) {
     throw new Error('Unsupported PLY properties');
   }
   const stride = 12 + fields.length;
