@@ -295,7 +295,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'G.R.I.F.F.I.N. isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -328,7 +328,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     };
   }
   async function hands(...args) {
-    if (!CAN_RUN) throw new Error('This needs the Roamies app.');
+    if (!CAN_RUN) throw new Error('This needs the G.R.I.F.F.I.N. app.');
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked. Window commands move or focus things too; the read-only ones don't.
     const wmAction = args[0] === 'wm' ? (() => { try { return JSON.parse(args[1]).action; } catch { return null; } })() : null;
@@ -350,7 +350,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       if (process.platform === 'darwin' && /Accessibility/i.test(res.error ?? '')) {
         // Open the exact Settings pane (once a minute at most) so the fix is one click away.
         if (Date.now() - axNudged > 60_000) { axNudged = Date.now(); openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'); }
-        throw new Error('Accessibility is off for Roamies, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Roamies there, then ask again. Tell the user exactly that, briefly.');
+        throw new Error('Accessibility is off for G.R.I.F.F.I.N., so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on G.R.I.F.F.I.N. there, then ask again. Tell the user exactly that, briefly.');
       }
       throw new Error(res.error || 'That did not work.');
     }
@@ -567,7 +567,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         return (await hands('ocr-find', where, String(find), 'all').catch(() => null))?.matches ?? [];
       },
       async findText(find) {
-        if (!CAN_RUN) throw new Error('Finding words on screen needs the Roamies app; take a screenshot and give x, y instead.');
+        if (!CAN_RUN) throw new Error('Finding words on screen needs the G.R.I.F.F.I.N. app; take a screenshot and give x, y instead.');
         // Text read off the screen: one match, or where each of several is, so the right one can be picked with within.
         const readOne = async () => {
           const all = await this.textAll(find);
@@ -592,7 +592,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         }
       },
       async id(n) {
-        if (!CAN_RUN) throw new Error('read_window ids need the Roamies app; give x, y from a screenshot instead.');
+        if (!CAN_RUN) throw new Error('read_window ids need the G.R.I.F.F.I.N. app; give x, y from a screenshot instead.');
         live ??= await liveControls(spec);
         const c = live(n);
         if (c.offscreen) throw new Error(`"${c.label || c.role}" is further down the page. Use its text instead; that scrolls to it.`);
@@ -666,7 +666,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       else if (m.kind === 'open') { await tools.find((x) => x.name === 'open').execute({ target: m.url }); }
       else if (m.kind === 'handoff') onHandoff(m.task || m.text || m.label || 'a task');
       else if (m.kind === 'type') {
-        if (!CAN_RUN) throw new Error('Typing into apps needs the Roamies app.');
+        if (!CAN_RUN) throw new Error('Typing into apps needs the G.R.I.F.F.I.N. app.');
         const src = m.at.src, app = t === 'front' || t === 'screen' ? {} : { app: t };
         const steps = src.text != null ? [{ do: 'fill', field: src.text, text: m.text }]
           : src.id != null ? [{ do: 'click', id: m.at.live }, { do: 'type', text: m.text }]
@@ -687,7 +687,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const id = ctx.toolCallId, edits = args.edit ?? [], notes = [], said = [];
     // Clicks and hovers in other apps can't be seen here (Wayland): the beats play one after another instead.
     const beats = (args.beats ?? []).map((b) => (POINTER_OK || !b.wait ? b : { ...b, wait: undefined }));
-    if (beats.some((b, i) => b !== (args.beats ?? [])[i])) notes.push("This desktop doesn't let Roamies see clicks in other apps, so the beats played one after another instead of waiting for clicks.");
+    if (beats.some((b, i) => b !== (args.beats ?? [])[i])) notes.push("This desktop doesn't let G.R.I.F.F.I.N. see clicks in other apps, so the beats played one after another instead of waiting for clicks.");
     for (const e of edits) if (e.do !== 'clear' && !parts.has(e.part)) throw new Error(`There's no ${e.part} on screen now${parts.ids.length ? ` (there is: ${parts.describe()})` : ' (nothing is drawn)'}. Draw it again instead.`);
     // A new drawing in a later request replaces the old one (cards too), unless it's editing what's there or keeps
     // the cards (the user asked to keep them up, #113).
@@ -826,7 +826,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     },
     {
       name: 'pin_avatar',
-      description: "Keep the Roamie in one place on the screen instead of letting it follow the cursor and roam: 'stay in the top right' means {corner:'top-right'}. corner: top-left, top-right, bottom-left, bottom-right or center (add margin for the gap from the edge, default 14). Or put it anywhere with x and y in screen pixels. release: true frees it to follow the cursor again. It stays pinned until moved or released, including across restarts.",
+      description: "Keep Griffin in one place on the screen instead of letting it follow the cursor and roam: 'stay in the top right' means {corner:'top-right'}. corner: top-left, top-right, bottom-left, bottom-right or center (add margin for the gap from the edge, default 14). Or put it anywhere with x and y in screen pixels. release: true frees it to follow the cursor again. It stays pinned until moved or released, including across restarts.",
       parameters: z.object({
         corner: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center']).optional(),
         x: z.number().optional(), y: z.number().optional(), margin: z.number().optional(), release: z.boolean().optional(),
@@ -835,14 +835,14 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         if (release) {
           saveAvatarPin(null);
           ui({ kind: 'avatar_pin', release: true });
-          return 'The Roamie is free again: it follows the cursor and roams the screen.';
+          return 'Griffin is free again: it follows the cursor and roams the screen.';
         }
         if (!corner && !Number.isFinite(x) && !Number.isFinite(y)) throw new Error('Give a corner (top-right, bottom-left, ...) or x and y in screen pixels.');
         const pin = { corner: corner ?? null, x: Number.isFinite(x) ? Math.round(x) : null, y: Number.isFinite(y) ? Math.round(y) : null, margin: Number.isFinite(margin) ? Math.round(margin) : null };
         saveAvatarPin(pin);
         ui({ kind: 'avatar_pin', ...pin });
         const where = pin.corner ? pin.corner.replace('-', ' ') : `${pin.x ?? 'the middle'}, ${pin.y ?? 'the middle'}`;
-        return `Pinned the Roamie to ${where}. It stays there until you move or release it.`;
+        return `Pinned Griffin to ${where}. It stays there until you move or release it.`;
       },
     },
     // The hands helper's tools: on macOS always (they explain what's missing), elsewhere when the helper is there.
@@ -1013,7 +1013,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     ] : []),
     {
       name: 'draw',
-      description: `Draw on the user's screen while you talk: your Roamie becomes a cursor and draws each beat's marks while its line is spoken and captioned. One call holds a whole explanation or walkthrough; up to 12 beats, 40 marks each.
+      description: `Draw on the user's screen while you talk: you become a cursor and draw each beat's marks while its line is spoken and captioned. One call holds a whole explanation or walkthrough; up to 12 beats, 40 marks each.
 beats [{say, marks, wait?}]: say is one line under 20 words, and your reply after draw never repeats or rephrases it (no restating the steps). 1 to 4 marks a beat, in the order you mention them. A mark is a kind plus that kind's fields below.
 Places (at, to, tie), best first: {text}: exact words on screen, in any text, image or canvas, even one character (case-sensitive); it scrolls there, target 'screen' searches every app, every: true marks each place it appears, within {x, y, w, h} keeps to one area. {id} from read_window, for controls without words. {x, y, w, h}: a thing's centre and size in pixels of your latest screenshot, for icons and shapes (a close guess is fitted to what's there).
 Screen: target (a control to click), ring (one thing to notice; r: corner radius), point (a small spot or icon), frame (a region), underline or strike (key or outdated words), check, cross, num (step order), label (text beside something; any mark takes label), connect (at → to; flow: true runs moving dots), trace (points: an odd-shaped group), scroll (dir), spotlight (one thing above all, sparingly), hover (with wait 'hover'), write (text, size: big words).

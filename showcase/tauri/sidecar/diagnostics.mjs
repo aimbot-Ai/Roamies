@@ -70,7 +70,7 @@ const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
 /** The report as text: a header, then each section ([title, text or object]) in order, all of it redacted. */
 export function buildReport({ now = new Date(), version = '0.0.0', sections = [] }, scrub = {}) {
-  let out = `Roamies diagnostics\nMade ${now.toISOString()} by Roamies ${version}.\n`
+  let out = `G.R.I.F.F.I.N. diagnostics\nMade ${now.toISOString()} by G.R.I.F.F.I.N. ${version}.\n`
     + 'Attach this file to a G.R.I.F.F.I.N. GitHub issue (github.com/praxisinc/G.R.I.F.F.I.N/issues) or send it directly to whoever is helping you.\n'
     + 'Keys, tokens, emails, your home folder and user name have been removed. Look it over before sending if you like.\n';
   for (const [title, body] of sections) {
@@ -112,7 +112,7 @@ export async function reportDir(home = os.homedir()) {
   return home;
 }
 
-export const reportName = (now = new Date()) => `roamies-diagnostics-${now.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.log`;
+export const reportName = (now = new Date()) => `griffin-diagnostics-${now.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.log`;
 
 /** Shows the saved file in Finder, Explorer or the file manager. */
 export function reveal(file) {

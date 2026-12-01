@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Roamies",
+  "productName": "G.R.I.F.F.I.N",
   "version": "0.1.53",
   "identifier": "com.praxisinc.griffin",
   "build": {

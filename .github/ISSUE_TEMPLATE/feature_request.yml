@@ -1,11 +1,11 @@
 name: Feature request
-description: Suggest an idea for Roamies.
+description: Suggest an idea for G.R.I.F.F.I.N.
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: What would you like Roamies to do?
+      label: What would you like G.R.I.F.F.I.N. to do?
     validations:
       required: true
   - type: textarea

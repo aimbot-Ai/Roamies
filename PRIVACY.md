@@ -53,7 +53,7 @@ Each provider's own privacy policy applies to what is sent to it.
 - The microphone is used only while you hold the talk keys (or, on Linux with Wayland, from your talk shortcut
   until you press it again or pause).
 - **Wake word (macOS, off by default):** when you turn it on, the microphone stays open so Roamies can hear
-  "Hey Roamies", and macOS shows its microphone dot the whole time. That audio is turned into text only on your Mac
+  "Hey Griffin", and macOS shows its microphone dot the whole time. That audio is turned into text only on your Mac
   (it never starts on a Mac that would need Apple's servers). Nothing is kept or sent anywhere until you say the phrase;
   the log notes only when it heard speech and how close that came to the phrase, never what was said.
 - **Memory sync (off by default):** if you choose a sync folder, Roamies writes your reminders, commitments and
@@ -89,7 +89,7 @@ Older versions kept Roamies' data in `~/.gg/sidekick` and `~/.gg/sidekick.json`.
 updating copies it into `~/Roamies/Data` and leaves the old copy where it was, with a `MOVED.txt` note. You can
 delete the old copy once you're happy everything came across.
 
-**Save Diagnostics** (the panel's About page, or the tray icon's menu) writes one `roamies-diagnostics-….log` file to
+**Save Diagnostics** (the panel's About page, or the tray icon's menu) writes one `griffin-diagnostics-….log` file to
 your Downloads folder, only when you ask. It holds the logs above, your system and screen details, your microphones and
 permission states, and your settings. Keys, tokens, email addresses, names, your home folder and user name are removed
 first. Nothing is uploaded: it stays on your computer unless you choose to send it (for example by attaching it to a
