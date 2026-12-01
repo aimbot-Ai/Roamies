@@ -15,6 +15,7 @@ assert.equal(open().removeSources((ref) => ref.sessionId === 'session'), true);
 assert.deepEqual(open().list(), []);
 const place = createPlacement({ pointMap: { map: Uint8Array.of(3), pointAt: () => ({ x: 220, y: -34, z: 245 }) } });
 assert.equal(place('id', 'temporal_lobe').pointIndex, 0);
+assert.deepEqual(place('other', 'temporal_lobe', [{ anchor: place('id', 'temporal_lobe') }]), { pointIndex: 0, x: 220, y: -34, z: 245 });
 
 const { capturePinpoint, clearFacts, correctFact, deleteSession, forgetFact, listPinpoints, listPinpointRelationships, newSession, DIR } = await import('../store.mjs');
 const { readFile } = await import('node:fs/promises');

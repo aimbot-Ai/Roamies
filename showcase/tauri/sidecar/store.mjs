@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createPinpointStore, createPlacement, provisionalPinpointExtractor } from './pinpoints.mjs';
+import { createPinpointStore, createPlacement, migrateAnchors, provisionalPinpointExtractor } from './pinpoints.mjs';
 import { mapPly } from './ply-region-map.mjs';
 import { createUnifiedSearch, memorySearchRows } from './unified-search.mjs';
 import { annotatePinpoints, provisionalRelationshipProvider as relationshipProvider } from './relationship-provider.mjs';
@@ -668,7 +668,7 @@ function installedPlacement() {
     if (manifest.mapSha256 !== pointMap.manifest.mapSha256 || !map.equals(pointMap.map)) throw new Error('Map mismatch');
     return createPlacement({ pointMap });
   } catch {
-    console.error('[store] region map unavailable; using volume placement');
+    console.error('[store] region map unavailable; using the built-in brain samples');
     return createPlacement();
   }
 }
@@ -694,6 +694,15 @@ function memoryWritten(ids) {
   for (const listener of memoryWriteListeners) {
     try { listener(ids); } catch { /* activity has no effect on persistence */ }
   }
+}
+
+/** An explicit anchor migration (pinpoints.mjs migrateAnchors); nothing in the app runs it by itself. */
+export async function migratePinpointAnchors(options) {
+  const { pinpoints } = loadMemory();
+  if (memoryReadOnly) return new Map();
+  const moved = migrateAnchors(pinpoints, options);
+  if (moved.size) await saveMemory();
+  return moved;
 }
 const neuralIndex = path.join(DIR, 'chat-search-v1', 'neural-memory.json');
 const neuralSearch = createUnifiedSearch({
