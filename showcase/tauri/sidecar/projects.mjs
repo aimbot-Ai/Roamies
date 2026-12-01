@@ -58,6 +58,20 @@ const itemFields = {
     status: TASK_STATUSES.includes(data.status ?? 'todo') ? data.status ?? 'todo' : fail('invalid_input'),
   }),
 };
+/** Which projects each conversation and each decision belongs to. */
+export function projectLinks(state) {
+  const links = { session: new Map(), decision: new Map() };
+  for (const { id, items } of state.projects) {
+    for (const item of items) {
+      const ref = links[item.type] && referenceOf(item);
+      if (!ref) continue;
+      if (!links[item.type].has(ref)) links[item.type].set(ref, new Set());
+      links[item.type].get(ref).add(id);
+    }
+  }
+  return links;
+}
+
 // What makes two items of a project the same reference; tasks and research may repeat.
 const referenceOf = (item) => item.sessionId ?? item.pinpointId ?? (item.type === 'file' ? item.path : null);
 const fieldsOf = (type, data, limits) => {
@@ -120,9 +134,10 @@ export function readProjects(data, limits = projectDefaults) {
 
 /**
  * read() returns { state, readOnly } and write(state) keeps it, or rejects and nothing changes. check(type, fields) may
- * refuse a reference to something that isn't there. changed({ op, projectId }) follows every write.
+ * refuse a reference to something that isn't there. applied({ before, after }) and then changed({ op, projectIds, … })
+ * follow every write. What's deleted is taken out of the backup too (write's purge).
  */
-export function createProjectStore({ read, write, limits = () => ({}), check = async () => true, changed = () => {}, now = Date.now }) {
+export function createProjectStore({ read, write, limits = () => ({}), check = async () => true, applied = async () => {}, changed = () => {}, now = Date.now }) {
   let kept = null;
   const load = () => (kept ??= read());
   const limitsNow = () => {
@@ -144,7 +159,16 @@ export function createProjectStore({ read, write, limits = () => ({}), check = a
   const view = (project) => ({ ...structuredClone(project), progress: projectProgress(project) });
   const summary = ({ folders, items, ...project }) => ({ ...project, progress: projectProgress({ folders, items }) });
 
+  const sessionIn = ({ data }) => (isSessionId(data?.sessionId) ? data.sessionId : fail('invalid_input'));
+  const projectsIn = (state, { data }) => {
+    const ids = data?.projectIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > state.projects.length + 100) fail('invalid_input');
+    return [...new Set(ids)].map((id) => find(state.projects, id));
+  };
+  const linkedTo = (state, sessionId) => [...projectLinks(state).session.get(sessionId) ?? []];
+
   const queries = {
+    sessionProjects: (state, input) => ({ sessionId: sessionIn(input), projectIds: linkedTo(state, sessionIn(input)) }),
     list: (state) => ({ projects: state.projects.map(summary) }),
     get: (state, input) => ({ project: view(projectIn(state, input)) }),
   };
@@ -253,7 +277,27 @@ export function createProjectStore({ read, write, limits = () => ({}), check = a
       project.updatedAt = at;
       return { project, deleted: true };
     },
+    // One conversation, any number of projects: all of them or none. An item it already has stays in its folder.
+    async sessionLink(state, input, at) {
+      const sessionId = sessionIn(input), projects = projectsIn(state, input);
+      if (!(await check('session', { sessionId }))) fail('reference_not_found');
+      for (const project of projects) {
+        if (project.items.some((item) => item.type === 'session' && item.sessionId === sessionId)) continue;
+        project.items.push({ id: newId('item'), type: 'session', folderId: null, sessionId, createdAt: at, updatedAt: at });
+        project.updatedAt = at;
+      }
+      return { sessionId, projectIds: linkedTo(state, sessionId), changedIds: projects.map(({ id }) => id) };
+    },
+    sessionUnlink(state, input, at) {
+      const sessionId = sessionIn(input), projects = projectsIn(state, input);
+      for (const project of projects) {
+        project.items = project.items.filter((item) => item.type !== 'session' || item.sessionId !== sessionId);
+        project.updatedAt = at;
+      }
+      return { sessionId, projectIds: linkedTo(state, sessionId), changedIds: projects.map(({ id }) => id) };
+    },
   };
+  const purging = new Set(['delete', 'folderDelete', 'itemDelete', 'sessionUnlink', 'forget']);
 
   let work = Promise.resolve();
   function inTurn(run) {
@@ -265,10 +309,12 @@ export function createProjectStore({ read, write, limits = () => ({}), check = a
     const { state, readOnly } = load();
     if (readOnly) return { errorCode: 'read_only' };
     const draft = structuredClone(state);
-    const { project, ...rest } = (await change(draft)) ?? {};
-    try { await write(draft); } catch { return { errorCode: 'write_failed' }; }
+    const { project, changedIds, ...rest } = await change(draft);
+    if (changedIds && !changedIds.length) return rest;
+    try { await write(draft, { purge: purging.has(op) }); } catch { return { errorCode: 'write_failed' }; }
     kept = { state: draft, readOnly: false };
-    changed({ op, projectId: rest.projectId ?? project?.id });
+    await applied({ before: state, after: draft });
+    changed({ op, projectIds: changedIds ?? [rest.projectId ?? project.id], ...(rest.sessionId && { sessionId: rest.sessionId }) });
     return { ...rest, ...(project && { project: view(project) }) };
   }
   /** Runs one operation; a refusal comes back as { errorCode }. */
@@ -289,8 +335,20 @@ export function createProjectStore({ read, write, limits = () => ({}), check = a
       }
     });
   }
-  const has = (projectId) => load().state.projects.some(({ id }) => id === projectId);
-  return { run, has, operations: Object.freeze([...Object.keys(queries), ...Object.keys(changes)]) };
+  /** Takes out references to conversations and pinpoints that are gone. */
+  const forget = ({ sessionIds = [], pinpointIds = [] }) => inTurn(() => commit('forget', async (draft) => {
+    const at = now(), gone = new Set([...sessionIds, ...pinpointIds]), changedIds = [];
+    for (const project of draft.projects) {
+      const items = project.items.filter((item) => !['session', 'decision'].includes(item.type) || !gone.has(referenceOf(item)));
+      if (items.length === project.items.length) continue;
+      Object.assign(project, { items, updatedAt: at });
+      changedIds.push(project.id);
+    }
+    return { changedIds };
+  }));
+  const state = () => load().state;
+  const has = (projectId) => state().projects.some(({ id }) => id === projectId);
+  return { run, forget, state, has, exclusive: inTurn, operations: Object.freeze([...Object.keys(queries), ...Object.keys(changes)]) };
 }
 
 /** The store on disk: private, atomic writes with a .bak, and what can't be read is kept aside, never overwritten. */
@@ -319,6 +377,8 @@ export function projectFile(file, { readJson, writeJson, setAside, log = console
       }
       return { state: found?.state ?? empty, readOnly: false };
     },
-    write: (state) => writeJson(file, state, { backup: true, strict: true }),
+    async write(state, { purge = false } = {}) {
+      await writeJson(file, state, { backup: !purge, strict: true, ...(purge && { afterWrite: () => writeJson(`${file}.bak`, state, { strict: true }) }) });
+    },
   };
 }

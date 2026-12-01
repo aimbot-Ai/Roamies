@@ -13,7 +13,7 @@ export const keywordRanker = Object.freeze({
   },
 });
 
-export function memorySearchRows({ pinpoints, facts, place }) {
+export function memorySearchRows({ pinpoints, facts, place, projectIdsOf = () => undefined }) {
   const byFact = new Map(pinpoints.flatMap((pinpoint) => pinpoint.sources
     .filter(({ factId }) => factId).map(({ factId }) => [factId, pinpoint])));
   const rows = pinpoints.map((item) => ({
@@ -29,7 +29,7 @@ export function memorySearchRows({ pinpoints, facts, place }) {
       id: fact.id, type: 'fact', kind: 'fact', content, title: content.slice(0, 100), regionId,
       anchor: pinpoint?.anchor ?? place(fact.id, regionId),
       sources: [{ type: 'fact', factId: fact.id, ...(sessionId && { sessionId }), ...(nodeId && { nodeId }) }],
-      projectIds: pinpoint?.projectIds, updatedAt: fact.updatedAt, verificationStatus: fact.verificationStatus,
+      projectIds: pinpoint ? pinpoint.projectIds : projectIdsOf(fact), updatedAt: fact.updatedAt, verificationStatus: fact.verificationStatus,
       relatedIds: [...(pinpoint ? [pinpoint.id, ...(pinpoint.relatedIds ?? [])] : []),
         ...(fact.relationships ?? []).flatMap(({ id, targetId, nodeId }) => [id, targetId, nodeId].filter(Boolean))],
     });
@@ -38,6 +38,7 @@ export function memorySearchRows({ pinpoints, facts, place }) {
 }
 
 // The catalog lives alongside the per-session shards and shares their JSON persistence.
+// projectId or projectIds narrow a search to what's linked to them; without either it spans the whole brain.
 // A replacement ranker supplies score(row, terms), returning null for a non-match.
 export function createUnifiedSearch({ sources, read, write, remove, ranker = keywordRanker }) {
   let current;

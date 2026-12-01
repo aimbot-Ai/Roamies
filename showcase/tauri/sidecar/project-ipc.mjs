@@ -3,6 +3,8 @@
 export const projectRequests = Object.freeze({
   project_list: 'list', project_get: 'get', project_create: 'create', project_update: 'update', project_delete: 'delete',
   project_folder_create: 'folderCreate', project_folder_update: 'folderUpdate', project_folder_move: 'folderMove', project_folder_delete: 'folderDelete',
+  session_project_get: 'sessionProjects', session_project_link: 'sessionLink', session_project_unlink: 'sessionUnlink',
+  pinpoint_project_link: 'pinpointLink', pinpoint_project_unlink: 'pinpointUnlink',
   project_item_create: 'itemCreate', project_item_update: 'itemUpdate', project_item_move: 'itemMove', project_item_delete: 'itemDelete',
 });
 

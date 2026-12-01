@@ -93,7 +93,14 @@ export const provisionalPinpointExtractor = Object.freeze({
   },
 });
 
-export function createPinpointStore({ records, extractor = provisionalPinpointExtractor, place = createPlacement(), now = Date.now }) {
+// The projects a pinpoint was linked to itself; store.mjs adds the ones its conversations belong to.
+const tagDirect = (record) => {
+  if (record.directProjectIds?.length) record.projectIds = [...record.directProjectIds];
+  else delete record.projectIds;
+};
+
+// There is one brain: projectIds only group what's in it. tag(record) sets them whenever a record's sources change.
+export function createPinpointStore({ records, extractor = provisionalPinpointExtractor, place = createPlacement(), tag = tagDirect, now = Date.now }) {
   function capture(input) {
     const candidate = extractor.extract(input);
     if (!candidate) return null;
@@ -103,9 +110,15 @@ export function createPinpointStore({ records, extractor = provisionalPinpointEx
       source.factId ? ref.factId === source.factId :
         source.nodeId && ref.nodeId === source.nodeId && ref.sessionId === source.sessionId));
     const at = now();
+    const direct = Array.isArray(input.projectIds) ? input.projectIds : [];
+    const linkTo = (record) => {
+      if (direct.length) record.directProjectIds = [...new Set([...(record.directProjectIds ?? []), ...direct])];
+      tag(record);
+    };
     const title = content.slice(0, 100);
     if (existing) {
       Object.assign(existing, { title, content, updatedAt: at, sources: [source] });
+      linkTo(existing);
       return structuredClone(existing);
     }
     const id = newPinpointId(at);
@@ -114,7 +127,7 @@ export function createPinpointStore({ records, extractor = provisionalPinpointEx
       kind, title, content, sources: [source], relationships: [], provisional: extractor.provisional === true,
       createdAt: at, updatedAt: at,
     };
-    if (Array.isArray(input.projectIds) && input.projectIds.length) record.projectIds = [...new Set(input.projectIds)];
+    linkTo(record);
     list.push(record);
     return structuredClone(record);
   }

@@ -47,7 +47,7 @@ test('projects are created, changed, listed and deleted', async () => {
   assert.equal((await disk.run('get', { projectId })).errorCode, 'not_found');
   assert.equal((await disk.run('delete', { projectId })).errorCode, 'not_found');
   assert.equal((await disk.run('constructor')).errorCode, 'unknown_operation');
-  assert.deepEqual(disk.changes, ['create', 'update', 'delete'].map((op) => ({ op, projectId })));
+  assert.deepEqual(disk.changes, ['create', 'update', 'delete'].map((op) => ({ op, projectIds: [projectId] })));
 });
 
 test('folders nest to the depth set, and never into themselves', async () => {
@@ -179,7 +179,7 @@ test('project requests are answered to their own window', async () => {
   for (const type of Object.keys(projectRequests)) handle({ type, source: 'panel', requestId: type, projectId: 'p', data: { source: 'theirs' } });
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.deepEqual(sent.map(({ type, source, requestId }) => [type, source, requestId]), Object.keys(projectRequests).map((type) => [`${type}_result`, 'panel', type]));
-  assert.deepEqual(new Set(sent.map(({ op }) => op)), new Set(open().store.operations));
+  assert.deepEqual(new Set(sent.map(({ op }) => op)), new Set([...open().store.operations, 'pinpointLink', 'pinpointUnlink']));
   reply = new Error('private details');
   handle({ type: 'project_list', source: 'panel', requestId: 'last' });
   await new Promise((resolve) => setTimeout(resolve, 5));
@@ -192,7 +192,7 @@ test('project IPC: kept privately on disk across restarts, with corrupt files se
   await app.request('app_subscribe');
   assert.deepEqual((await app.request('project_list')).projects, []);
   const { project: { id: projectId } } = await app.request('project_create', { data: { name: 'Launch' } });
-  await app.receive((e) => e.kind === 'projects.changed' && e.payload.projectId === projectId && e.payload.op === 'create', 'projects.changed');
+  await app.receive((e) => e.kind === 'projects.changed' && e.payload.projectIds.includes(projectId) && e.payload.op === 'create', 'projects.changed');
   const { folderId } = await app.request('project_folder_create', { projectId, data: { name: 'Docs' } });
   const inner = await app.request('project_folder_create', { projectId, data: { name: 'Inner', parentId: folderId } });
   assert.equal((await app.request('project_folder_create', { projectId, data: { name: 'Too deep', parentId: inner.folderId } })).errorCode, 'too_deep');

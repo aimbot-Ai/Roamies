@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createPinpointStore, createPlacement, migrateAnchors, provisionalPinpointExtractor } from './pinpoints.mjs';
 import { mapPly } from './ply-region-map.mjs';
-import { createProjectStore, projectFile } from './projects.mjs';
+import { createProjectStore, projectFile, projectLinks } from './projects.mjs';
 import { createUnifiedSearch, memorySearchRows } from './unified-search.mjs';
 import { DEFAULT_MODE } from './modes.mjs';
 import { annotatePinpoints, provisionalRelationshipProvider as relationshipProvider } from './relationship-provider.mjs';
@@ -224,8 +224,15 @@ export function deleteSession(id, { nodeIds = [] } = {}) {
     } finally { await sessionsChanged(id); }
     deletedSessions.add(id);
     const nodes = new Set(nodeIds);
-    const removed = pinpointStore.removeSources((source) => source.sessionId === id || nodes.has(source.nodeId));
-    await unlinkConversationFacts(id, nodes, removed);
+    const touched = loadMemory().pinpoints.filter((point) => contributingSessions(point).has(id));
+    const removed = removePinpointSources((source) => source.sessionId === id || nodes.has(source.nodeId));
+    await unlinkConversationFacts(id, nodes, removed || touched.length > 0);
+    return { touched };
+  }).then(async ({ touched }) => {
+    // Outside the sessions' turn: a project change may be waiting for it.
+    await projects.forget({ sessionIds: [id] });
+    const kept = new Set(loadMemory().pinpoints);
+    if (touched.filter((point) => kept.has(point) && tagPinpoint(point)).length) await saveMemory({ purge: true });
     return true;
   });
 }
@@ -630,7 +637,7 @@ export async function applySynced({ commitments, facts }, basis) {
   const deleted = m.facts.filter(({ id }) => !ids.has(id)).map(({ id }) => id);
   m.commitments = commitments; m.facts = facts;
   for (const id of deleted) unlinkRelatedFacts(id);
-  pinpointStore.removeSources(({ factId }) => factId && !ids.has(factId));
+  removePinpointSources(({ factId }) => factId && !ids.has(factId));
   await saveMemory({ purge: deleted.length > 0 });
   return true;
 }
@@ -718,8 +725,18 @@ function installedPlacement() {
 let placePinpoint;
 const pinpointStore = createPinpointStore({
   records: () => loadMemory().pinpoints,
+  tag: (record) => tagPinpoint(record),
   place: (...args) => (placePinpoint ??= installedPlacement())(...args),
 });
+// Removes the matching sources, and the pinpoints left with none from any project that lists them.
+function removePinpointSources(matches) {
+  const before = loadMemory().pinpoints.map(({ id }) => id);
+  if (!pinpointStore.removeSources(matches)) return false;
+  const kept = new Set(loadMemory().pinpoints.map(({ id }) => id));
+  const gone = before.filter((id) => !kept.has(id));
+  if (gone.length) projects.forget({ pinpointIds: gone }).catch((e) => console.error('[store] project references', e.message));
+  return true;
+}
 function pinpointGraph(pinpoints = pinpointStore.list(), facts = loadMemory().facts, provider = relationshipProvider) {
   const edges = provider.edges({ pinpoints, facts, tokenize: knowledgeWords });
   return { edges, pinpoints: annotatePinpoints(pinpoints, edges) };
@@ -748,7 +765,7 @@ export async function migratePinpointAnchors(options) {
 }
 const neuralIndex = path.join(DIR, 'chat-search-v1', 'neural-memory.json');
 const neuralSearch = createUnifiedSearch({
-  sources: () => memorySearchRows({ pinpoints: listPinpoints(), facts: listFacts(), place: placeFact }),
+  sources: () => memorySearchRows({ pinpoints: listPinpoints(), facts: listFacts(), place: placeFact, projectIdsOf: factProjectIds }),
   read() {
     try { return JSON.parse(readFileSync(neuralIndex, 'utf8')); } catch { return null; }
   },
@@ -786,7 +803,8 @@ export async function addFact(text, metadata = {}) {
     if (!same.corrections?.count && (same.verificationStatus !== 'verified' || meta.verificationStatus === 'verified')) Object.assign(same, { ...meta, relationships: [...(same.relationships ?? []), ...(meta.relationships ?? [])] });
     same.updatedAt = now;
     linkFact(same, metadata.source);
-if (metadata.explicit && !same.corrections?.count) pinpointStore.capture({ fact: same, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
+    tagFact(same);
+    if (metadata.explicit && !same.corrections?.count) pinpointStore.capture({ fact: same, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
     await saveMemory();
     memoryWritten(pinpointIdsFor({ factIds: [same.id] }));
     return factView(same);
@@ -797,7 +815,7 @@ if (metadata.explicit && !same.corrections?.count) pinpointStore.capture({ fact:
   if (facts.length > FACT_CAP) {
     for (const removed of facts.splice(0, facts.length - FACT_CAP)) {
       unlinkRelatedFacts(removed.id);
-      pinpointStore.removeSources(({ factId }) => factId === removed.id);
+      removePinpointSources(({ factId }) => factId === removed.id);
     }
   }
   if (metadata.explicit) pinpointStore.capture({ fact: f, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
@@ -829,8 +847,9 @@ export async function correctFact(id, text, { explicit = false, ...metadata } = 
   linkFact(fact, metadata.source, true);
   const existing = pinpointStore.list().some(({ sources }) => sources.some(({ factId }) => factId === id));
   if ((explicit || existing) && !pinpointStore.capture({ fact, source: metadata.source ?? fact.source, explicit: true })) {
-    pinpointStore.removeSources(({ factId }) => factId === id);
+    removePinpointSources(({ factId }) => factId === id);
   }
+  tagFact(fact);
   await saveMemory();
   memoryWritten(pinpointIdsFor({ factIds: [id] }));
   return factView(fact);
@@ -849,9 +868,90 @@ const projects = createProjectStore({
   limits: () => projectHooks.limits?.(),
   check: async (type, { sessionId, pinpointId }) => (type === 'session' ? sessionExists(sessionId)
     : type !== 'decision' || loadMemory().pinpoints.some(({ id, kind }) => id === pinpointId && kind === 'decision')),
+  applied: applyProjectLinks,
   changed: (change) => { for (const listener of projectListeners) listener(change); },
 });
-export const runProject = projects.run;
+
+// projects.json says what belongs to a project. Sessions and pinpoints carry projectIds that follow it: a pinpoint's are
+// the projects it was linked to itself, those of the conversations it came from, and those that list it as a decision.
+const sessionsOfFact = (fact) => [fact.source?.sessionId, ...(fact.relationships ?? [])
+  .filter(({ type }) => type === 'learned_from' || type === 'corrected_in').map(({ id }) => id)].filter(Boolean);
+function contributingSessions(point) {
+  const facts = new Set(point.sources.map(({ factId }) => factId).filter(Boolean));
+  return new Set([...point.sources.map(({ sessionId }) => sessionId).filter(Boolean),
+    ...(facts.size ? loadMemory().facts.filter(({ id }) => facts.has(id)).flatMap(sessionsOfFact) : [])]);
+}
+let linkCache = {};
+function linksNow() {
+  const state = projects.state();
+  if (linkCache.state !== state) linkCache = { state, links: projectLinks(state) };
+  return linkCache.links;
+}
+const projectsOfSessions = (ids) => [...ids].flatMap((id) => [...linksNow().session.get(id) ?? []]);
+function factProjectIds(fact) {
+  const ids = [...new Set(projectsOfSessions(sessionsOfFact(fact)))];
+  return ids.length ? ids : undefined;
+}
+/** Brings a pinpoint's projectIds up to date. True when they changed. */
+function tagPinpoint(point) {
+  const ids = [...new Set([...(point.directProjectIds ?? []), ...projectsOfSessions(contributingSessions(point)), ...linksNow().decision.get(point.id) ?? []])];
+  if (JSON.stringify(ids) === JSON.stringify(point.projectIds ?? [])) return false;
+  if (ids.length) point.projectIds = ids; else delete point.projectIds;
+  return true;
+}
+const tagFact = (fact) => loadMemory().pinpoints.filter(({ sources }) => sources.some(({ factId }) => factId === fact.id)).forEach(tagPinpoint);
+
+async function applyProjectLinks({ before, after }) {
+  const old = projectLinks(before), links = projectLinks(after);
+  const changedIn = (type) => [...new Set([...old[type].keys(), ...links[type].keys()])]
+    .filter((id) => [...old[type].get(id) ?? []].sort().join() !== [...links[type].get(id) ?? []].sort().join());
+  const sessions = changedIn('session'), decisions = new Set(changedIn('decision')), changed = new Set(sessions);
+  const left = new Set(after.projects.map(({ id }) => id));
+  const gone = new Set(before.projects.map(({ id }) => id).filter((id) => !left.has(id)));
+  linkCache = { state: after, links };
+  try {
+    let dirty = false;
+    for (const point of loadMemory().pinpoints) {
+      const direct = point.directProjectIds?.filter((id) => !gone.has(id));
+      if (direct && direct.length !== point.directProjectIds.length) {
+        if (direct.length) point.directProjectIds = direct; else delete point.directProjectIds;
+        dirty = true;
+      } else if (!decisions.has(point.id) && !point.projectIds?.some((id) => gone.has(id)) &&
+        ![...contributingSessions(point)].some((id) => changed.has(id))) continue;
+      dirty = tagPinpoint(point) || dirty;
+    }
+    if (dirty) await saveMemory({ purge: gone.size > 0 });
+    for (const id of sessions) {
+      const set = (session) => {
+        const ids = [...links.session.get(id) ?? []];
+        if (ids.length) session.projectIds = ids; else delete session.projectIds;
+      };
+      const open = projectHooks.openSession?.(id);
+      if (open) { set(open); await saveSession(open); } else await updateSession(id, set);
+    }
+  } catch (e) { console.error('[store] project links', e.message); }
+}
+
+/** Links a pinpoint itself to projects, or undoes that. It stays in those its conversations belong to. */
+function setPinpointLinks({ data }, link) {
+  return projects.exclusive(async () => {
+    const { pinpointId, projectIds } = data ?? {};
+    if (!Array.isArray(projectIds) || !projectIds.length || projectIds.length > 1000) return { errorCode: 'invalid_input' };
+    if (memoryReadOnly) return { errorCode: 'read_only' };
+    const point = loadMemory().pinpoints.find(({ id }) => id === pinpointId);
+    if (!point || !projectIds.every(projects.has)) return { errorCode: 'not_found' };
+    const direct = new Set(point.directProjectIds);
+    for (const id of projectIds) { if (link) direct.add(id); else direct.delete(id); }
+    if (direct.size) point.directProjectIds = [...direct]; else delete point.directProjectIds;
+    tagPinpoint(point);
+    await saveMemory();
+    return { pinpointId, projectIds: [...point.projectIds ?? []] };
+  });
+}
+export function runProject(op, input = {}) {
+  if (op === 'pinpointLink' || op === 'pinpointUnlink') return setPinpointLinks(input, op === 'pinpointLink');
+  return projects.run(op, input);
+}
 
 // Picks which facts go into the prompt: the newest few always, then the ones that share words with
 // what's being talked about, then the most recently used. Keeps the prompt small as memory grows.
@@ -879,7 +979,7 @@ export function touchFacts(ids) {
 export async function clearFacts() {
   const n = loadMemory().facts.length;
   memory.facts = [];
-  pinpointStore.removeSources(({ factId }) => !!factId);
+  removePinpointSources(({ factId }) => !!factId);
   await saveMemory({ purge: true });
   return n;
 }
@@ -889,7 +989,7 @@ export async function forgetFact(id) {
   if (i < 0) return null;
   const [f] = facts.splice(i, 1);
   unlinkRelatedFacts(id);
-  pinpointStore.removeSources(({ factId }) => factId === id);
+  removePinpointSources(({ factId }) => factId === id);
   await saveMemory({ purge: true });
   return f;
 }
