@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { startSidecar } from './sidecar-harness.mjs';
 
 const store = await import('../store.mjs');
-const { addFact, capturePinpoint, configureProjects, correctFact, deleteSession, flushWrites, forgetFact, listFacts, listPinpointRelationships,
+const { addFact, capturePinpoint, configureProjects, correctFact, deleteSession, flushWrites, forgetFact, listMemoryAuthorizations, resolveMemoryAuthorization, listFacts, listPinpointRelationships,
   listPinpoints, loadSession, runProject, saveSession, searchMemory, DIR } = store;
 const memoryFile = async (name = 'memory.json') => JSON.parse(await fs.readFile(path.join(DIR, name), 'utf8'));
 const project = async (name) => (await runProject('create', { data: { name } })).project.id;
@@ -59,6 +59,8 @@ test('one brain: a fact said in two projects is one fact, found in both and acro
   const first = await capturePinpoint({ text: 'Remember that the lantern uses copper wire.', source: { sessionId: s2, nodeId: 'm1' } });
   const second = await capturePinpoint({ text: 'Remember that the lantern uses copper wire.', source: { sessionId: s3, nodeId: 'm2' } });
   assert.equal(second.id, first.id);
+  const duplicate = (await listMemoryAuthorizations()).find(({ memoryId }) => memoryId === first.sources[0].factId);
+  await resolveMemoryAuthorization(duplicate.id, 'accept');
   assert.equal(listFacts().filter(({ text }) => /copper wire/.test(text)).length, 1);
   assert.equal(listPinpoints().filter(({ content }) => /copper wire/.test(content)).length, 1);
   assert.deepEqual(new Set(point(first.id).projectIds), new Set([a, b]));
@@ -84,7 +86,8 @@ test('one brain: a fact said in two projects is one fact, found in both and acro
   assert.deepEqual((await found({ ...query, projectId: b })), []);
   // A correction stays with the same record and its projects.
   const { factId } = point(first.id).sources[0];
-  await correctFact(factId, 'The lantern uses copper foil.', { explicit: true, source: { sessionId: s3 } });
+  const correction = await correctFact(factId, 'The lantern uses copper foil.', { explicit: true, source: { sessionId: s3 } });
+  await resolveMemoryAuthorization(correction.id, 'accept');
   assert.deepEqual(point(first.id).projectIds, [a]);
 });
 
@@ -138,7 +141,7 @@ test('deleting a conversation or a fact cascades to pinpoints, edges, index entr
   assert.ok(edges().length);
 
   // The fact: its pinpoint, edges and index rows go; the conversation stays in the project.
-  await forgetFact(fact.sources[0].factId);
+  await resolveMemoryAuthorization((await forgetFact(fact.sources[0].factId)).id, 'accept');
   assert.deepEqual([point(fact.id), edges()], [undefined, []]);
   assert.deepEqual((await found({ query: 'orchard cedar' })), []);
   assert.equal((await fs.readFile(path.join(DIR, 'chat-search-v1', 'neural-memory.json'), 'utf8')).includes('cedar'), false);
@@ -146,7 +149,9 @@ test('deleting a conversation or a fact cascades to pinpoints, edges, index entr
 
   // Said in two conversations: losing one loses only its links.
   await addFact('The orchard fence needs oil.', { explicit: true, source: { sessionId: doomed } });
-  await addFact('The orchard fence needs oil.', { explicit: true, source: { sessionId: s1 } });
+  const oil = await addFact('The orchard fence needs oil.', { explicit: true, source: { sessionId: s1 } });
+  const duplicate = (await listMemoryAuthorizations()).find(({ memoryId }) => memoryId === oil.id);
+  await resolveMemoryAuthorization(duplicate.id, 'accept');
   const shared = listPinpoints().find(({ content }) => /needs oil/.test(content));
   assert.ok(shared.projectIds.includes(p));
 

@@ -10,6 +10,9 @@ import { createPinpointStore, createPlacement, migrateAnchors, provisionalPinpoi
 import { mapPly } from './ply-region-map.mjs';
 import { createProjectStore, projectFile, projectLinks } from './projects.mjs';
 import { createUnifiedSearch, memorySearchRows } from './unified-search.mjs';
+import { createCentralCore } from './central-core.mjs';
+import { createMemoryAuthorization, createOperationalMemory, memoryRevision, protectedMemory } from './memory-protection.mjs';
+import { hashItem } from './sync.mjs';
 import { DEFAULT_MODE } from './modes.mjs';
 import { annotatePinpoints, provisionalRelationshipProvider as relationshipProvider } from './relationship-provider.mjs';
 
@@ -217,7 +220,7 @@ export async function updateSession(id, change) {
 /** Explicit deletion removes every copy of the session and its folded turns. */
 export function deleteSession(id, { nodeIds = [] } = {}) {
   const name = `${id}.json`;
-  if (!SESSION_FILE.test(name)) return Promise.resolve(false);
+  if (!SESSION_FILE.test(name) || !memoryPermission('ui')) return Promise.resolve(false);
   return withSessions(async () => {
     try {
       for (const dir of [SESSIONS, ...await archiveDirs(id)]) await removeSessionFiles(dir, name);
@@ -393,9 +396,9 @@ const loadMemory = () => {
   if (!Array.isArray(memory.pinpoints)) memory.pinpoints = [];
   return memory;
 };
-const saveMemory = ({ purge = false } = {}) => {
+const saveMemory = ({ purge = false, strict = false } = {}) => {
   if (memoryReadOnly) return Promise.resolve();
-  if (!purge) return writeJson(MEMORY, memory, { backup: true });
+  if (!purge) return writeJson(MEMORY, memory, { backup: true, strict });
   // A recovery backup must carry explicit deletions too.
   const snapshot = structuredClone(memory);
   return writeJson(MEMORY, snapshot, {
@@ -628,34 +631,111 @@ export function syncSnapshot() {
   return { ...JSON.parse(basis), basis, trusted: memoryTrusted, readOnly: memoryReadOnly };
 }
 
-/** Replaces commitments and facts with a merged copy, unless memory changed since the snapshot (then false: the next
- *  pass merges again) or this file belongs to a newer app. */
-export async function applySynced({ commitments, facts }, basis) {
+/** Imports synced additions and queues edits to existing facts. A changed basis needs another merge. */
+export async function applySynced({ commitments, facts }, basis, { deferred = () => {} } = {}) {
   const m = loadMemory();
   if (memoryReadOnly || JSON.stringify({ commitments: m.commitments, facts: m.facts }) !== basis) return false;
-  const ids = new Set(facts.map(({ id }) => id));
-  const deleted = m.facts.filter(({ id }) => !ids.has(id)).map(({ id }) => id);
-  m.commitments = commitments; m.facts = facts;
-  for (const id of deleted) unlinkRelatedFacts(id);
-  removePinpointSources(({ factId }) => factId && !ids.has(factId));
-  await saveMemory({ purge: deleted.length > 0 });
+  const incoming = new Map(facts.map((fact) => [fact.id, fact]));
+  const pending = [];
+  const existing = new Set(m.facts.map(({ id }) => id));
+  for (const fact of m.facts) {
+    const next = incoming.get(fact.id);
+    if (!next) pending.push(memoryAuthorization.propose(fact, 'delete', {}, 'Synced deletion', 'autonomous'));
+    else if (hashItem('f', next) !== hashItem('f', fact)) {
+      pending.push(memoryAuthorization.propose(fact, 'update', { record: { ...next, ...protectedMemory } }, 'Synced update', 'autonomous'));
+    }
+  }
+  const added = [];
+  for (const fact of facts.filter(({ id }) => !existing.has(id))) {
+    const superseded = (fact.relationships ?? []).filter(({ type, id, targetId }) =>
+      type === 'supersedes' && existing.has(id ?? targetId));
+    if (!superseded.length) added.push({ ...fact, ...protectedMemory });
+    for (const edge of superseded) {
+      pending.push(proposeFactUpdate(edge.id ?? edge.targetId, fact.text, { source: fact.source }, 'autonomous'));
+    }
+  }
+  if (pending.length) deferred();
+  if (added.length || JSON.stringify(m.commitments) !== JSON.stringify(commitments)) {
+    m.commitments = commitments;
+    m.facts.push(...added);
+    await saveMemory();
+  }
+  await Promise.all(pending);
   return true;
 }
 
 // ---------- facts (long-term memory about the user) ----------
 
-const FACT_CAP = 150;
+let memoryPermission = createCentralCore().canChangeMemory;
+let authorizationEvent = () => {};
+export function configureMemoryAuthorization({ permission, publish }) {
+  memoryPermission = permission;
+  authorizationEvent = publish;
+}
+const authorizationFile = path.join(DIR, 'memory-authorization.json');
+const memoryAuthorization = createMemoryAuthorization({
+  read: () => {
+    try { return JSON.parse(readFileSync(authorizationFile, 'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; return []; }
+  },
+  write: (records) => writeJson(authorizationFile, records, { strict: true }),
+  permission: (via) => memoryPermission(via),
+  publish: (...args) => authorizationEvent(...args),
+  applied: (id) => loadMemory().memoryHistory?.find((entry) => entry.id === id),
+  apply: applyMemoryAuthorization,
+});
+export const listMemoryAuthorizations = memoryAuthorization.list;
+export const resolveMemoryAuthorization = memoryAuthorization.resolve;
+const operationalFile = path.join(DIR, 'operational-memory.json');
+export const operationalMemory = createOperationalMemory({
+  read: () => readJson(operationalFile) ?? [],
+  write: (records) => writeJson(operationalFile, records, { strict: true }),
+  permission: () => memoryPermission('operational'),
+});
+
+function findMemory(id) {
+  const { facts, pinpoints } = loadMemory();
+  return facts.find((record) => record.id === id) ?? pinpoints.find((record) => record.id === id);
+}
+
+async function applyMemoryAuthorization(request, decidedAt) {
+  const { id, memoryId, action, proposed, origin, reason } = request;
+  const record = findMemory(memoryId);
+  if (!record || memoryReadOnly || memoryRevision(record) !== request.revision ||
+      deletedSessions.has(proposed.metadata?.source?.sessionId)) return false;
+  const previous = structuredClone(record);
+  const before = structuredClone(memory);
+  try {
+    if (action === 'delete') removeMemory(record);
+    else if (proposed.record) {
+      for (const key of Object.keys(record)) if (!Object.hasOwn(proposed.record, key)) delete record[key];
+      Object.assign(record, proposed.record, protectedMemory, { updatedAt: decidedAt });
+      if (record.text !== undefined && previous.text !== record.text) refreshFactPinpoint(record, record.source, false);
+    } else if (proposed.duplicate) updateDuplicateFact(record, proposed.metadata);
+    else updateFact(record, proposed.text, proposed.metadata, { origin, decidedAt });
+    (memory.memoryHistory ??= []).push({ id, memoryId, action, previous, origin, reason, decidedAt });
+    await saveMemory({ purge: action === 'delete', strict: true });
+  } catch (error) {
+    // A purge can fail after the primary file was committed. Keep the committed decision in that case.
+    const durable = readJson(MEMORY)?.memoryHistory?.some((entry) => entry.id === id);
+    if (!durable) memory = before;
+    throw error;
+  }
+  memoryWritten(pinpointIdsFor({ factIds: [memoryId] }));
+  return true;
+}
 const verification = new Set(['verified', 'inferred', 'unverified']);
 function factView(fact) {
   const history = fact.corrections?.history ?? [];
   return {
     ...structuredClone(fact),
+    ...protectedMemory,
     source: structuredClone(fact.source ?? null),
     createdAt: fact.createdAt ?? null,
     updatedAt: fact.updatedAt ?? fact.createdAt ?? null,
     verificationStatus: verification.has(fact.verificationStatus) ? fact.verificationStatus : 'unverified',
     corrections: { ...structuredClone(fact.corrections), history: structuredClone(history), count: fact.corrections?.count ?? history.length },
-    relationships: structuredClone((fact.relationships ?? []).map(relationshipProvider.legacy)),
+    relationships: structuredClone(factRelationships(fact)),
   };
 }
 export const listFacts = () => loadMemory().facts.map(factView);
@@ -676,6 +756,15 @@ const addRelationship = (fact, edge) => {
   if (!list.some((item) => item.type === edge.type && item.id === edge.id && item.revision === edge.revision)) list.push(relationshipProvider.legacy(edge));
 };
 
+function factRelationships(fact) {
+  const links = [...fact.relationships ?? []];
+  for (const other of loadMemory().facts) {
+    if (other.id !== fact.id && other.relationships?.some(({ type, id }) => type === 'related' && id === fact.id) &&
+        !links.some(({ type, id }) => type === 'related' && id === other.id)) links.push({ type: 'related', id: other.id });
+  }
+  return links.map(relationshipProvider.legacy);
+}
+
 function linkFact(fact, source, corrected = false) {
   relationshipProvider.linkFact({ fact, facts: loadMemory().facts, source, corrected, tokenize: knowledgeWords, add: addRelationship });
 }
@@ -693,8 +782,14 @@ async function unlinkConversationFacts(id, nodeIds, changed = false) {
     changed = true;
     return rest;
   };
-  for (const fact of loadMemory().facts) {
-    fact.source = withoutConversation(fact.source);
+  const { facts, memoryHistory = [] } = loadMemory();
+  for (const fact of [...facts, ...memoryHistory.map(({ previous }) => previous)]) {
+    if (fact.sources) {
+      const remaining = fact.sources.filter((source) => source.sessionId !== id && !nodeIds.has(source.nodeId));
+      changed ||= remaining.length !== fact.sources.length;
+      fact.sources = remaining;
+    }
+    if (fact.source) fact.source = withoutConversation(fact.source);
     for (const entry of fact.corrections?.history ?? []) entry.source = withoutConversation(entry.source);
     if (fact.relationships) {
       const remaining = fact.relationships.filter((edge) =>
@@ -741,7 +836,7 @@ function pinpointGraph(pinpoints = pinpointStore.list(), facts = loadMemory().fa
   const edges = provider.edges({ pinpoints, facts, tokenize: knowledgeWords });
   return { edges, pinpoints: annotatePinpoints(pinpoints, edges) };
 }
-export const listPinpoints = () => pinpointGraph().pinpoints;
+export const listPinpoints = () => pinpointGraph().pinpoints.map((record) => ({ ...record, ...protectedMemory }));
 export const listPinpointRelationships = () => pinpointGraph().edges;
 export function pinpointIdsFor({ factIds = [], nodeIds = [] }) {
   const facts = new Set(factIds), nodes = new Set(nodeIds);
@@ -759,8 +854,11 @@ function memoryWritten(ids) {
 export async function migratePinpointAnchors(options) {
   const { pinpoints } = loadMemory();
   if (memoryReadOnly) return new Map();
-  const moved = migrateAnchors(pinpoints, options);
-  if (moved.size) await saveMemory();
+  const candidates = structuredClone(pinpoints);
+  const moved = migrateAnchors(candidates, options);
+  for (const record of candidates.filter(({ id }) => moved.has(id))) {
+    await memoryAuthorization.propose(findMemory(record.id), 'recategorize', { record }, 'Pinpoint anchor migration', 'autonomous');
+  }
   return moved;
 }
 const neuralIndex = path.join(DIR, 'chat-search-v1', 'neural-memory.json');
@@ -777,12 +875,22 @@ export const searchMemory = (options) => neuralSearch.search(options);
 export async function capturePinpoint(input) {
   loadMemory();
   if (memoryReadOnly || deletedSessions.has(input.source?.sessionId)) return null;
+  if (input.fact) {
+    const fact = loadMemory().facts.find(({ id }) => id === input.fact.id);
+    if (!fact || input.fact.text !== fact.text) return null;
+    input = { ...input, fact, kind: 'fact' };
+  }
   const candidate = provisionalPinpointExtractor.extract(input);
   if (candidate?.kind === 'fact' && !input.fact) {
     const fact = await addFact(candidate.content, { source: candidate.source, explicit: true, projectIds: input.projectIds });
     return fact ? listPinpoints().find(({ sources }) => sources.some(({ factId }) => factId === fact.id)) ?? null : null;
   }
-  const record = pinpointStore.capture(input);
+  const record = pinpointStore.capture(input, (existing, next) => {
+    next.updatedAt = existing.updatedAt;
+    if (JSON.stringify(existing) === JSON.stringify(next)) return null;
+    return memoryAuthorization.propose(existing, 'update', { record: next }, 'Pinpoint rewrite', 'autonomous');
+  });
+  if (record instanceof Promise) { await record; return null; }
   if (record) {
     await saveMemory();
     memoryWritten([record.id]);
@@ -797,62 +905,78 @@ export async function addFact(text, metadata = {}) {
   const same = facts.find((f) => factKey(f.text) === key);
   const corrected = facts.find((f) => f.corrections?.history?.some((entry) => factKey(entry.previousText) === key));
   if (corrected && !same) return factView(corrected);
-  const now = Date.now(), meta = factMetadata(metadata);
+  if (!t || memoryReadOnly) return null;
+  const meta = factMetadata(metadata);
+  const superseded = meta.relationships?.find(({ type }) => type === 'supersedes');
+  if (superseded) {
+    const target = findMemory(superseded.id ?? superseded.targetId);
+    if (!target || !facts.includes(target)) return null;
+    return correctFact(target.id, text, { ...metadata, relationships: meta.relationships.filter(({ type }) => type !== 'supersedes') });
+  }
   if (same) {
-    // Learning passes cannot downgrade evidence or replace the provenance of a correction.
-    if (!same.corrections?.count && (same.verificationStatus !== 'verified' || meta.verificationStatus === 'verified')) Object.assign(same, { ...meta, relationships: [...(same.relationships ?? []), ...(meta.relationships ?? [])] });
-    same.updatedAt = now;
-    linkFact(same, metadata.source);
-    tagFact(same);
-    if (metadata.explicit && !same.corrections?.count) pinpointStore.capture({ fact: same, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
-    await saveMemory();
-    memoryWritten(pinpointIdsFor({ factIds: [same.id] }));
+    if (!Object.keys(meta).length && !metadata.explicit) return factView(same);
+    const next = { ...meta, explicit: metadata.explicit === true, projectIds: metadata.projectIds };
+    await memoryAuthorization.propose(same, 'update', { text: same.text, duplicate: true, metadata: next }, 'Refresh existing fact evidence', 'autonomous');
     return factView(same);
   }
-  const f = { id: newId('f'), text: t, createdAt: now, updatedAt: now, ...meta };
+  const now = Date.now();
+  const f = { id: newId('f'), text: t, ...protectedMemory, createdAt: now, updatedAt: now, ...meta };
   facts.push(f);
   linkFact(f, metadata.source);
-  if (facts.length > FACT_CAP) {
-    for (const removed of facts.splice(0, facts.length - FACT_CAP)) {
-      unlinkRelatedFacts(removed.id);
-      removePinpointSources(({ factId }) => factId === removed.id);
-    }
-  }
   if (metadata.explicit) pinpointStore.capture({ fact: f, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
   await saveMemory();
   memoryWritten(pinpointIdsFor({ factIds: [f.id] }));
   return factView(f);
 }
 
-/** Update in place so relationships pointing at this fact continue to resolve. */
-export async function correctFact(id, text, { explicit = false, ...metadata } = {}) {
-  if (deletedSessions.has(metadata.source?.sessionId)) return null;
-  const fact = loadMemory().facts.find((f) => f.id === id);
-  if (!fact) return null;
-  const t = factText(text), before = factView(fact);
-  if (!explicit && (factKey(fact.text) === factKey(t) ||
-      before.corrections.history.some((entry) => factKey(entry.previousText) === factKey(t)))) return before;
+function updateDuplicateFact(fact, metadata) {
+  const meta = factMetadata(metadata);
+  if (!fact.corrections?.count && (fact.verificationStatus !== 'verified' || meta.verificationStatus === 'verified')) {
+    Object.assign(fact, { ...meta, relationships: [...(fact.relationships ?? []), ...(meta.relationships ?? [])] });
+  }
+  fact.updatedAt = Date.now();
+  linkFact(fact, metadata.source);
+  tagFact(fact);
+  if (metadata.explicit && !fact.corrections?.count) pinpointStore.capture({ fact, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
+}
+
+function proposeFactUpdate(id, text, metadata, origin) {
+  const fact = loadMemory().facts.find((item) => item.id === id);
+  if (!fact || memoryReadOnly || deletedSessions.has(metadata.source?.sessionId)) return null;
+  const t = factText(text);
+  if (!t || (!metadata.explicit && (factKey(fact.text) === factKey(t) ||
+      fact.corrections?.history?.some((entry) => factKey(entry.previousText) === factKey(t))))) return null;
+  const meta = factMetadata(metadata);
+  if (meta.relationships) meta.relationships = meta.relationships.filter(({ type }) => type !== 'supersedes');
+  return memoryAuthorization.propose(fact, 'update', { text: t, metadata: { ...meta, explicit: metadata.explicit === true } },
+    'Update existing fact', origin);
+}
+
+export const correctFact = (id, text, metadata = {}) => proposeFactUpdate(id, text, metadata, 'autonomous');
+export const proposeVerbalCorrection = (id, text, metadata) => proposeFactUpdate(id, text, metadata, 'correction');
+
+function updateFact(fact, t, { explicit = false, ...metadata }, provenance) {
+  const before = factView(fact), { id } = fact;
   const at = Date.now();
-  const entry = { at, previousText: fact.text, text: t, source: structuredClone(metadata.source ?? null) };
+  const entry = { at, previousText: fact.text, text: t, source: structuredClone(metadata.source ?? null), ...provenance };
   const meta = factMetadata(metadata);
   if (meta.relationships) meta.relationships = [...before.relationships, ...meta.relationships];
   Object.assign(fact, meta, {
-    text: t, updatedAt: at,
+    text: t, ...protectedMemory, updatedAt: at,
     corrections: { ...before.corrections, count: before.corrections.count + 1, history: [...before.corrections.history, entry] },
   });
-  for (const other of loadMemory().facts.filter((item) => item.id !== id && factKey(item.text) === factKey(before.text))) {
-    addRelationship(fact, { type: 'supersedes', id: other.id });
-  }
   addRelationship(fact, { type: 'supersedes', id, revision: before.corrections.count });
   linkFact(fact, metadata.source, true);
-  const existing = pinpointStore.list().some(({ sources }) => sources.some(({ factId }) => factId === id));
-  if ((explicit || existing) && !pinpointStore.capture({ fact, source: metadata.source ?? fact.source, explicit: true })) {
+  refreshFactPinpoint(fact, metadata.source ?? fact.source, explicit);
+}
+
+function refreshFactPinpoint(fact, source, explicit) {
+  const { id } = fact;
+  const existing = loadMemory().pinpoints.some(({ sources }) => sources.some(({ factId }) => factId === id));
+  if ((explicit || existing) && !pinpointStore.capture({ fact, source, explicit: true })) {
     removePinpointSources(({ factId }) => factId === id);
   }
   tagFact(fact);
-  await saveMemory();
-  memoryWritten(pinpointIdsFor({ factIds: [id] }));
-  return factView(fact);
 }
 
 // ---------- projects (projects.mjs) ----------
@@ -964,34 +1088,61 @@ export function pickFacts(context = '', limit = 40) {
   const chosen = new Set(byNew.slice(0, Math.min(8, limit)).map((f) => f.id));
   const scored = facts.filter((f) => !chosen.has(f.id)).map((f) => {
     let hit = 0; for (const w of knowledgeWords(f.text)) if (ctx.has(w)) hit++;
-    return { f, score: hit * 10 + ((f.usedAt ?? f.updatedAt ?? f.createdAt) / 1e12) };
+    return { f, score: hit * 10 + ((factUsage.get(f.id) ?? f.usedAt ?? f.updatedAt ?? f.createdAt) / 1e12) };
   }).sort((a, b) => b.score - a.score);
   for (const { f } of scored) { if (chosen.size >= limit) break; chosen.add(f.id); }
   return facts.filter((f) => chosen.has(f.id)).map(factView);
 }
 
 /** Marks facts as used (they were in the prompt for a turn), so useful ones stay near the top. */
+const factUsage = new Map();
 export function touchFacts(ids) {
   const now = Date.now(), set = new Set(ids);
-  for (const f of loadMemory().facts) if (set.has(f.id)) f.usedAt = now;
+  for (const id of set) factUsage.set(id, now);
 }
 
-export async function clearFacts() {
-  const n = loadMemory().facts.length;
-  memory.facts = [];
-  removePinpointSources(({ factId }) => !!factId);
-  await saveMemory({ purge: true });
-  return n;
+export function clearFacts() {
+  return memoryAuthorization.exclusive(async () => {
+    const { facts } = loadMemory();
+    if (memoryReadOnly || !memoryPermission('ui')) return 0;
+    memory.facts = [];
+    removePinpointSources(({ factId }) => !!factId);
+    await saveMemory({ purge: true });
+    return facts.length;
+  });
 }
 
-export async function forgetFact(id) {
-  const facts = loadMemory().facts, i = facts.findIndex((f) => f.id === id);
-  if (i < 0) return null;
-  const [f] = facts.splice(i, 1);
-  unlinkRelatedFacts(id);
-  removePinpointSources(({ factId }) => factId === id);
-  await saveMemory({ purge: true });
-  return f;
+function removeMemory(record) {
+  const { facts, pinpoints } = loadMemory();
+  if (facts.includes(record)) {
+    facts.splice(facts.indexOf(record), 1);
+    unlinkRelatedFacts(record.id);
+    removePinpointSources(({ factId }) => factId === record.id);
+  } else {
+    pinpoints.splice(pinpoints.indexOf(record), 1);
+    projects.forget({ pinpointIds: [record.id] }).catch((e) => console.error('[store] project references', e.message));
+  }
+}
+
+export function forgetFact(id) {
+  const fact = loadMemory().facts.find((item) => item.id === id);
+  return fact && !memoryReadOnly ? memoryAuthorization.propose(fact, 'delete', {}, 'Forget existing fact', 'tool') : null;
+}
+
+// Only the native UI IPC dispatch uses this direct-write entry point. No origin or token comes from the message.
+export function editMemoryFromUI(id, action, text) {
+  return memoryAuthorization.exclusive(async () => {
+    const record = findMemory(id);
+    if (!record || memoryReadOnly || !memoryPermission('ui')) return null;
+    if (action === 'update' && (!loadMemory().facts.includes(record) || typeof text !== 'string' || !factText(text))) return null;
+    if (action !== 'update' && action !== 'delete') return null;
+    const decidedAt = Date.now(), previous = structuredClone(record);
+    if (action === 'delete') removeMemory(record);
+    else updateFact(record, factText(text), { explicit: true, verificationStatus: 'verified' }, { origin: 'user', decidedAt });
+    (memory.memoryHistory ??= []).push({ memoryId: id, action, previous, origin: 'user', decidedAt });
+    await saveMemory({ purge: action === 'delete', strict: true });
+    return previous;
+  });
 }
 
 /** Open commitments whose time has come and that haven't been reminded yet. Marks them reminded; plain

@@ -24,8 +24,7 @@ export function createSharedSettings({ rules, read, commit, publish }) {
 // ttl: how long an unanswered prompt waits before it counts as a no. summary is all other windows see of the question.
 export function createApprovals({ publish, now = Date.now, ttl = 600_000 }) {
   const pending = new Map(), closed = new Map();
-  function open(details, complete, wait = ttl) {
-    const approvalId = randomUUID();
+  function open(details, complete, wait = ttl, approvalId = randomUUID()) {
     const record = { ...details, approvalId, expiresAt: now() + wait };
     const timer = setTimeout(() => resolve(approvalId, false, 'expired'), wait);
     timer.unref?.();

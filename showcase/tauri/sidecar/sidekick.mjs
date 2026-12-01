@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, capturePinpoint, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold, searchMemory,
+  addFact, capturePinpoint, configureMemoryAuthorization, editMemoryFromUI, operationalMemory, listMemoryAuthorizations, resolveMemoryAuthorization, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, isSummary, listItems, listFacts, nextDue, pickFacts, planFold, searchMemory,
   touchFacts, forDisk, forProvider, configureProjects, onProjectChange, runProject, loadLatestSession, loadSession, newSession, updateSession, onSessionChange, onMemoryWrite, openCommitments, pinpointIdsFor, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -103,6 +103,7 @@ const chatMemory = createChatMemory(null, { dataDir: STORE_DIR });
 onSessionChange((id) => chatMemory.update(id).catch(() => {
   logLine('chat_index_failed', {});
   appEvents.publish('memory.index_failed', {});
+  operationalMemory.create({ kind: 'problem', code: 'index_unavailable', group: 'runtime' }).catch(() => {});
 }));
 const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }), {
   state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot() }),
@@ -119,6 +120,22 @@ const approvals = createApprovals({ publish: (kind, payload) => {
   emitActivity({ regionId: 'central_core', capability: 'permission',
     phase: kind === 'approval.opened' ? 'start' : 'end' });
 } });
+const memoryApprovals = new Map();
+function showMemoryApproval(request) {
+  if (memoryApprovals.has(request.id) || request.expiresAt <= Date.now()) return;
+  const summary = [`Saved memory: ${request.existing ?? '(hidden)'}`,
+    request.action === 'delete' ? 'Delete this memory?' : `Proposed change: ${request.proposed ?? '(hidden)'}`,
+    `Reason: ${request.reason}.`].join(' ');
+  const controller = new AbortController();
+  const approvalId = approvals.open({ summary }, () => controller.abort(), request.expiresAt - Date.now(), `memory:${request.id}`);
+  memoryApprovals.set(request.id, approvalId);
+  ask({ prompt: summary, choices: ['Accept', 'Deny'], memoryRequestId: request.id }, controller.signal).catch(() => {});
+}
+async function resolveSavedMemory(id, decision) {
+  const result = await resolveMemoryAuthorization(id, decision);
+  if (result.decision === 'accept') { menu(); syncSoon(); }
+  return result;
+}
 const askSummary = (text) => { const t = redact(String(text ?? '')).replace(/\s+/g, ' ').trim(); return t.length > 1000 ? `${t.slice(0, 999)}…` : t; };
 // Mic and voice levels (0 to 1), to every window. The voice's come from the one window that plays it.
 const meters = createMeters({ emit: appEvents.broadcast });
@@ -277,7 +294,7 @@ const saveConfig = () => writeJson(CONFIG_PATH, savedConfig, { backup: true });
 const onOff = (v) => typeof v === 'boolean';
 const sharedSettings = createSharedSettings({
   rules: {
-    sound: onOff, lite: onOff, allowActions: onOff, skipAllow: onOff, voice: onOff, autoListen: onOff, liveVoice: onOff,
+    sound: onOff, lite: onOff, autonomousMemoryBeta: onOff, allowActions: onOff, skipAllow: onOff, voice: onOff, autoListen: onOff, liveVoice: onOff,
     listenEvery: onOff, snoozeListen: onOff, muteWhileTalking: onOff, wakeWord: (v) => WAKE_OK && onOff(v),
     volume: (v) => Number.isInteger(v) && v >= 0 && v <= 100, listenSecs: (v) => LISTEN_SECS.includes(v),
   },
@@ -1031,6 +1048,19 @@ const resumed = loadLatestSession().then((s) => { if (s && !session) session = s
 const account = resolveAccount(process.env, readOwnerConfig());
 const usageMeter = withUnlimitedAccounts(noopUsageMeter);
 const centralCore = createCentralCore({ emit: emitActivity, policy: ownerMayAll(localProjectPolicy) });
+configureMemoryAuthorization({
+  permission: centralCore.canChangeMemory,
+  publish(kind, payload) {
+    appEvents.publish(kind, payload);
+    if (kind === 'memory.authorization.requested') showMemoryApproval(payload);
+    if (kind === 'memory.authorization.resolved') {
+      const approvalId = memoryApprovals.get(payload.id);
+      memoryApprovals.delete(payload.id);
+      if (approvalId) approvals.resolve(approvalId, payload.decision === 'accept', 'memory_resolved');
+    }
+  },
+});
+listMemoryAuthorizations().then((requests) => requests.forEach(showMemoryApproval)).catch(() => {});
 // Chat or work (modes.mjs): the mode a turn started in holds until it ends.
 const openSession = (id) => (id == null ? session : [session, beforeIntro].find((s) => s?.id === id));
 const modes = createModeControl({
@@ -1303,7 +1333,7 @@ function maybeCompact() {
       const facts = listFacts();
       const { text, model } = await oneShot({ ...(await sideRoute()), system: foldPrompt(userName), text: foldInput({ facts, summary: plan.summary, turns: transcript(plan.folded, userName, stripNote), name: userName }) });
       const out = parseBrain(text, { knownIds: facts.map((f) => f.id), wantSummary: true });
-      const learned = await learnFacts(out.facts, { type: 'conversation', sessionId: s.id });
+      const learned = s.memoryCorrections?.length ? [] : await learnFacts(out.facts, { type: 'conversation', sessionId: s.id });
       if (s !== session) { logLine('compact_dropped', { session: s.id, why: 'new conversation' }); return; }
       pendingFold = { session: s, plan, summary: out.summary, model, ms: Date.now() - t0, facts: learned.length };
       // A request that started meanwhile only appends turns: the fold lands when it's saved.
@@ -1335,7 +1365,7 @@ async function learnFacts(facts, source, { correction = false } = {}) {
     const metadata = { source, verificationStatus: 'unverified' };
     const learned = f.replaces
       ? await correctFact(f.replaces, f.text, { ...metadata, explicit: correction })
-      : await addFact(f.text, metadata);
+      : config.autonomousMemoryBeta === true ? await addFact(f.text, metadata) : null;
     if (learned) added.push(learned);
   }
   if (added.length) menu();
@@ -1343,7 +1373,7 @@ async function learnFacts(facts, source, { correction = false } = {}) {
 }
 async function memoryPass(s, why) {
   const turns = transcript(s.messages.filter((m) => !isSummary(m)), userName, stripNote);
-  if (!turns.trim() || !config.model) return [];
+  if (!turns.trim() || !config.model || s.memoryCorrections?.length) return [];
   const t0 = Date.now();
   try {
     const facts = listFacts();
@@ -1438,7 +1468,7 @@ async function lessonPass(r, correction, alreadySaved = false) {
     const { text, model } = await oneShot({ ...(await sideRoute()), system: lessonPrompt(userName), text: lessonInput({ facts, index: skillIndex(), used, turns: transcript(r.messages, userName, stripNote).slice(-12_000), correction }) });
     const out = parseLesson(text, { knownIds: facts.map((f) => f.id) });
     let skill = null;
-    if (out.fact && !alreadySaved) {
+    if (out.fact && !alreadySaved && !session?.memoryCorrections?.length) {
       await learnFacts([out.fact], { type: 'user_correction', sessionId: session?.id ?? null }, { correction: true });
       activity.noted(out.fact.text);
     }
@@ -1774,10 +1804,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const ctl = controller;
     if (turnWords && !retrying) {
       const corrected = !agentish && await applyCoreCorrection(turnWords, listFacts(), {
+        conversationCorrections: session.memoryCorrections,
         previous: session.messages.filter((message) => message.role === 'user' && !isSummary(message))
           .slice(-2).map((message) => stripNote(textOf(message.content))).join(' '),
         userName, source: { type: 'user_correction', sessionId: session.id, ...(turnId && { nodeId: turnId }) }, onEvent: onCoreEvent,
       });
+      if (corrected) {
+        session.memoryCorrections = [...(session.memoryCorrections ?? []).filter(({ id }) => id !== corrected.id), corrected];
+      }
       await nextMessageLearn(turnWords, !!corrected || correctionNeedsClarification);
       if (!corrected && !correctionNeedsClarification && !agentish) {
         await capturePinpoint({ text: turnWords, source: { sessionId: session.id, nodeId: turnId }, projectIds: context.projectIds, mode, extractionDetail: modeNow().extractionDetail });
@@ -1795,6 +1829,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       });
       if (searchingWeb) { searchingWeb = false; coreActivity(emitActivity, 'web_search_finished', { turnId: activityTurn }); }
       coreContext = research.context;
+      if (session.memoryCorrections?.length) {
+        coreContext += ' Unconfirmed conversation corrections. Use these ahead of conflicting saved evidence in this conversation and do not treat them as verified storage: ' +
+          JSON.stringify(session.memoryCorrections.map(({ id, text }) => ({ id, text })));
+      }
       responseSources = research.researchSources ?? [];
       if (correctionNeedsClarification) coreContext += ' Ask which saved fact the correction refers to before updating memory.';
     }
@@ -1971,7 +2009,7 @@ function ask(opts, signal) {
   askQueued ??= oneYesNoAtATime(showAsk);
   return askQueued(opts, signal);
 }
-function showAsk(opts, signal) {
+function showAsk({ memoryRequestId, ...opts }, signal) {
   const id = `a${++askSeq}`;
   const to = onboarding ? ob : ui;
   // The setup guide has no buttons: its answer box takes a typed y.
@@ -1986,7 +2024,7 @@ function showAsk(opts, signal) {
       finish(null);
     };
     if (signal?.aborted) return resolve(null);
-    if (opts.choices && !opts.mask) {
+    if (opts.choices && !opts.mask && !memoryRequestId) {
       // Answered, from any window: the bubble closes wherever it's still up.
       approvalId = approvals.open({ summary: askSummary(opts.prompt || opts.placeholder) }, (allow) => {
         to({ kind: 'cancel_ask', id });
@@ -1994,7 +2032,11 @@ function showAsk(opts, signal) {
       });
     }
     pending.set(id, (answer, metadata) => {
-      if (approvalId) approvals.resolve(approvalId, isYes(answer));
+      if (memoryRequestId) {
+        finish(answer);
+        resolveSavedMemory(memoryRequestId, isYes(answer) ? 'accept' : 'deny').catch(() => {});
+      }
+      else if (approvalId) approvals.resolve(approvalId, isYes(answer));
       else finish(opts.bar ? metadata ?? answer : answer);
     });
     signal?.addEventListener('abort', cancel, { once: true });
@@ -2440,9 +2482,11 @@ async function syncPass() {
     if (r.changed) {
       // Before every change from elsewhere, a copy of memory as it was, to go back to if ever needed.
       await fs.copyFile(path.join(STORE_DIR, 'memory.json'), path.join(STORE_DIR, 'memory.before-sync.json')).catch(() => {});
-      if (!(await applySynced(r, snap.basis))) { syncSoon(); return; } // changed here meanwhile: merge again shortly
+      let awaitingAuthorization = false;
+      if (!(await applySynced(r, snap.basis, { deferred: () => { awaitingAuthorization = true; } }))) { syncSoon(); return; } // changed here meanwhile: merge again shortly
       logLine('sync', { applied: true, commitments: r.commitments.length, facts: r.facts.length });
       menu(); scheduleReminders();
+      if (awaitingAuthorization) return;
     }
     await writeJson(SYNC_STATE, r.state);
     await writeOwn(dir, config.syncDevice, r.out, syncKey);
@@ -2834,7 +2878,7 @@ async function onMenu(id, via) {
     endIntro();
     freshSession('new'); menu();
     say('Fresh start. What are we doing?', 'happy');
-  } else if (id.startsWith('forget:')) { await forgetFact(id.slice(7)); menu(); }
+  } else if (id.startsWith('forget:')) { await editMemoryFromUI(id.slice(7), 'delete'); menu(); }
   else if (id === 'panel') send({ type: 'panel_show' });
   else if (id === 'quit') send({ type: 'quit' });
   // The panel asks first in its own words, so this one doesn't ask again.
@@ -3225,7 +3269,7 @@ async function onGuide(m) {
   else if (m.type === 'chat_start') startIntro();
   else if (m.type === 'chat_answer' && typeof m.text === 'string') introAnswer(m.text.trim().slice(0, 2000));
   else if (m.type === 'chat_skip') { endIntro(); config.introDone = true; saveConfig(); menu(); }
-  else if (m.type === 'chat_forget' && typeof m.id === 'string') { await forgetFact(m.id); ob({ kind: 'chat_facts', facts: introFacts() }); menu(); }
+  else if (m.type === 'chat_forget' && typeof m.id === 'string') { await editMemoryFromUI(m.id, 'delete'); ob({ kind: 'chat_facts', facts: introFacts() }); menu(); }
   else if (m.type === 'ob_step') { config.onboardStep = Math.max(0, Math.min(8, m.step | 0)); saveConfig(); }
   // Voice needs a working key first: without one, the guide asks for it (ob_fishkey or ob_geminikey) instead.
   else if (m.type === 'ob_replies' && (m.mode === 'text' || (m.mode === 'voice' && speech.on))) { await voiceKeysLoaded; await setReplies(m.mode); }
@@ -3278,8 +3322,28 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       .catch((e) => console.error('settings', e));
   }
   else if (m.type === 'approval_resolve' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80 && ['allow', 'deny'].includes(m.decision)) {
+    if (typeof m.approvalId === 'string' && m.approvalId.startsWith('memory:')) {
+      resolveSavedMemory(m.approvalId.slice('memory:'.length), m.decision === 'allow' ? 'accept' : 'deny').then((result) => {
+        appEvents.send(m.source, { type: 'approval_resolve_result', requestId: m.requestId,
+          approvalId: m.approvalId, status: result.errorCode ? 'unknown' : 'closed',
+          errorCode: result.errorCode, decision: result.decision === 'accept' ? 'allow' : 'deny', reason: result.resolution });
+      }, () => appEvents.send(m.source, { type: 'approval_resolve_result', requestId: m.requestId, status: 'unknown' }));
+      return;
+    }
     const result = approvals.resolve(String(m.approvalId), m.decision === 'allow');
     appEvents.send(m.source, { type: 'approval_resolve_result', requestId: m.requestId, status: result ? 'closed' : 'unknown', ...result });
+  }
+  else if (['memory_authorization_list', 'memory_authorization_resolve', 'memory_edit', 'memory_delete'].includes(m.type) &&
+      typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
+    const reply = (result) => appEvents.send(m.source, { type: `${m.type}_result`, requestId: m.requestId, ...result });
+    const handle = async () => {
+      if (m.type === 'memory_authorization_list') return { requests: await listMemoryAuthorizations() };
+      if (m.type === 'memory_authorization_resolve') return resolveSavedMemory(m.id, m.decision);
+      const result = await editMemoryFromUI(m.memoryId, m.type === 'memory_edit' ? 'update' : 'delete', m.text);
+      if (result) { menu(); syncSoon(); }
+      return { changed: !!result };
+    };
+    handle().then(reply, () => reply({ errorCode: 'memory_unavailable' }));
   }
   // Levels: the mic's only from the shell (no window), the voice's only from the window playing it.
   else if (m.type === 'voice_meter') { if (m.source == null) meters.sample('mic', m.level, m.reset === true); }

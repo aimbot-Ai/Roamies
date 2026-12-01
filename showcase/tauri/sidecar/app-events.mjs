@@ -97,6 +97,7 @@ const CORE_FIELDS = {
   history_unavailable: [],
   web_search: [],
   web_search_failed: [],
+  correction_pending: [],
   correction_saved: ['count'],
   correction_needs_clarification: ['candidates'],
   subjective_framing_rewritten: [],

@@ -581,3 +581,12 @@ for (const p of ['~/Roamies/Data/owner.json', '/Users/ken/Roamies/Data/owner.jso
 assert.equal(classifyCommand('node owner-config.mjs enable --account me', HOME).level, BLOCK);
 assert.equal(classifyCommand('GRIFFIN_OWNER_IDS=local ls', HOME).level, BLOCK);
 assert.equal(classifyCommand('cat ~/Projects/owner.json', HOME).level, SAFE, 'a file of their own');
+
+// Saved memory and its authorization journal are backend-owned.
+for (const file of ['memory.json', 'memory.json.bak', 'memory.before-sync.json', 'memory-authorization.json', 'operational-memory.json']) {
+  const target = `~/Roamies/Data/${file}`;
+  assert.equal(checkRead(target, HOME).level, BLOCK);
+  assert.equal(checkWrite(target, HOME).level, BLOCK);
+  assert.equal(classifyCommand(`rm ${target}`, HOME).level, BLOCK);
+  assert.equal(classifyCommand(`node -e "fs.unlinkSync('${file}')"`, HOME).level, BLOCK);
+}

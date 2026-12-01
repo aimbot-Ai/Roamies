@@ -150,7 +150,7 @@ console.log('store tests: all passed');
   const b = await S3.addFact('ken hates long intros!');
   assert.equal(a.id, b.id, 'near-duplicate facts are merged');
   assert.ok(S3.listFacts().some((f) => f.id === a.id));
-  assert.ok(await S3.forgetFact(a.id));
+  assert.ok(await S3.editMemoryFromUI(a.id, 'delete'));
   assert.equal(S3.listFacts().some((f) => f.id === a.id), false, 'forgotten');
   const soon = await S3.addCommitment('ping', Date.now() + 5_000);
   assert.ok(Math.abs(S3.nextDue() - soon.due) < 5, 'nextDue points at the soonest open reminder');

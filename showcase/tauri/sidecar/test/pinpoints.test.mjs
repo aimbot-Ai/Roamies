@@ -17,16 +17,17 @@ const place = createPlacement({ pointMap: { map: Uint8Array.of(3), pointAt: () =
 assert.equal(place('id', 'temporal_lobe').pointIndex, 0);
 assert.deepEqual(place('other', 'temporal_lobe', [{ anchor: place('id', 'temporal_lobe') }]), { pointIndex: 0, x: 220, y: -34, z: 245 });
 
-const { capturePinpoint, clearFacts, correctFact, deleteSession, forgetFact, listPinpoints, listPinpointRelationships, newSession, DIR } = await import('../store.mjs');
+const { capturePinpoint, clearFacts, correctFact, deleteSession, forgetFact, resolveMemoryAuthorization, listPinpoints, listPinpointRelationships, newSession, DIR } = await import('../store.mjs');
 const { readFile } = await import('node:fs/promises');
 const path = await import('node:path');
 const { id: sessionId } = newSession('mock', 'mock');
 const factPoint = await capturePinpoint({ text: 'Remember that I prefer black tea.', source: { sessionId, nodeId: 't1' } });
 const { factId } = factPoint.sources[0];
-await correctFact(factId, 'I prefer green tea.', { explicit: true, source: { sessionId, nodeId: 't2' } });
+const correction = await correctFact(factId, 'I prefer green tea.', { explicit: true, source: { sessionId, nodeId: 't2' } });
+await resolveMemoryAuthorization(correction.id, 'accept');
 assert.deepEqual(listPinpoints()[0].anchor, factPoint.anchor);
 assert.equal(listPinpoints()[0].content, 'I prefer green tea.');
-await forgetFact(factId);
+await resolveMemoryAuthorization((await forgetFact(factId)).id, 'accept');
 assert.deepEqual(listPinpoints(), []);
 await capturePinpoint({ text: 'We decided to ship on Friday.', source: { sessionId, nodeId: 't3' } });
 await capturePinpoint({ text: 'Remember that I prefer green tea.', source: { sessionId, nodeId: 't4' } });

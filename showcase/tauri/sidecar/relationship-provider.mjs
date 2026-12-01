@@ -34,7 +34,6 @@ export const provisionalRelationshipProvider = Object.freeze({
     for (const other of facts) {
       if (other.id === fact.id || [...tokenize(other.text)].filter((word) => words.has(word)).length < 2) continue;
       add(fact, { type: 'related', id: other.id });
-      add(other, { type: 'related', id: fact.id });
     }
   },
   edges({ pinpoints, facts, tokenize }) {

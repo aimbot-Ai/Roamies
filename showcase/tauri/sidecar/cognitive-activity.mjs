@@ -71,6 +71,7 @@ export function coreActivity(emit, name, { turnId, pinpointIds }) {
     case 'web_search_finished':
       return emit({ regionId: 'temporal_lobe', capability: 'web_search',
         phase: name === 'web_search' ? 'start' : 'end', turnId });
+    case 'correction_pending':
     case 'correction_saved':
     case 'correction_needs_clarification':
     case 'subjective_framing_rewritten':

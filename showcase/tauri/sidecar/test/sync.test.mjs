@@ -200,9 +200,10 @@ assert.deepEqual(checkFolder('~/Cloud', TMP), { ok: true, dir: path.join(TMP, 'C
   const first = await origin.addFact('Mike uses Firefox Developer Edition.', { source, verificationStatus: 'verified' });
   const related = await origin.addFact('Mike tests extensions in Firefox Developer Edition.', { source });
   for (let i = 0; i < 16; i++) {
-    await origin.correctFact(first.id, `Mike uses Firefox Developer Edition version ${i}.`, {
+    const correction = await origin.correctFact(first.id, `Mike uses Firefox Developer Edition version ${i}.`, {
       source: { ...source, type: 'user_correction' }, verificationStatus: 'verified', explicit: true,
     });
+    await origin.resolveMemoryAuthorization(correction.id, 'accept');
   }
   const expected = origin.listFacts();
   assert.equal(expected[0].corrections.count, 16);
@@ -223,7 +224,7 @@ assert.deepEqual(checkFolder('~/Cloud', TMP), { ok: true, dir: path.join(TMP, 'C
   assert.equal(await target.applySynced(inbound, local.basis), true);
   assert.deepEqual(target.listFacts(), expected);
   assert.deepEqual((await import('../store.mjs?metadata-reopened')).listFacts(), expected);
-  await target.forgetFact(first.id);
+  await target.editMemoryFromUI(first.id, 'delete');
   assert.ok(target.listFacts()[0].relationships.every(({ id }) => id !== first.id));
   await target.clearFacts();
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target.DIR, 'memory.json.bak'), 'utf8')).facts, []);

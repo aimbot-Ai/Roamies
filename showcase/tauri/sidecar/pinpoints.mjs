@@ -101,7 +101,7 @@ const tagDirect = (record) => {
 
 // There is one brain: projectIds only group what's in it. tag(record) sets them whenever a record's sources change.
 export function createPinpointStore({ records, extractor = provisionalPinpointExtractor, place = createPlacement(), tag = tagDirect, now = Date.now }) {
-  function capture(input) {
+  function capture(input, authorize) {
     const candidate = extractor.extract(input);
     if (!candidate) return null;
     const { content, regionId, kind, source } = candidate;
@@ -117,14 +117,16 @@ export function createPinpointStore({ records, extractor = provisionalPinpointEx
     };
     const title = content.slice(0, 100);
     if (existing) {
-      Object.assign(existing, { title, content, updatedAt: at, sources: [source] });
-      linkTo(existing);
+      const next = { ...structuredClone(existing), owner: 'user', title, content, updatedAt: at, sources: [source] };
+      linkTo(next);
+      if (authorize) return authorize(existing, next);
+      Object.assign(existing, next);
       return structuredClone(existing);
     }
     const id = newPinpointId(at);
     const record = {
       id, regionId, regionVersion: registryVersion, placementVersion, anchor: place(id, regionId, list),
-      kind, title, content, sources: [source], relationships: [], provisional: extractor.provisional === true,
+      owner: 'user', kind, title, content, sources: [source], relationships: [], provisional: extractor.provisional === true,
       createdAt: at, updatedAt: at,
     };
     linkTo(record);

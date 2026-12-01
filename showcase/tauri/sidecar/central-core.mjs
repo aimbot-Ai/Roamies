@@ -22,6 +22,8 @@ export function createCentralCore({ emit = () => {}, entitlementsOf = getEntitle
     try { return run(); } finally { emit({ regionId: 'central_core', capability: 'permission', phase: 'end' }); }
   };
   return {
+    // The caller selects a backend operation. Only the native IPC routes to user decisions or direct edits.
+    canChangeMemory: (via) => checked(() => via === 'proposal' ? 'approval_required' : ['decision', 'ui', 'operational'].includes(via)),
     canAccessProject: (account, projectId, action) => checked(() => mayAccess(account, projectId, action)),
     canAccessProjects: (account, projectIds, action) => checked(() => projectIds.every((id) => mayAccess(account, id, action))),
     accessibleProjects: (account, projectIds, action) => checked(() => projectIds.filter((id) => mayAccess(account, id, action))),

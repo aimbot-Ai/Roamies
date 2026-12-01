@@ -33,6 +33,7 @@ export async function startSidecar(t, { settings = {}, files = {}, env = {} } = 
       try {
         const event = JSON.parse(line);
         if (event.type === 'app_message') messages.push(event.msg);
+        if (event.type === 'ui' && event.msg.kind === 'ask') messages.push({ type: 'native_ask', ...event.msg });
       } catch { /* ignore unrelated output */ }
     });
     child = own;
