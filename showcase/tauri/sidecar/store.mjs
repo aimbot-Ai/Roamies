@@ -6,6 +6,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createPinpointStore, createPlacement, provisionalPinpointExtractor } from './pinpoints.mjs';
+import { mapPly } from './ply-region-map.mjs';
 
 // Everything lives in one visible Roamies folder in their home: agents' work, skills, and app data in DIR (Roamies/Data).
 export const roamiesRoot = () => roamiesDir();
@@ -175,7 +177,9 @@ export function deleteSession(id, { nodeIds = [] } = {}) {
       for (const dir of [SESSIONS, ...await archiveDirs(id)]) await removeSessionFiles(dir, name);
     } finally { await sessionsChanged(id); }
     deletedSessions.add(id);
-    await unlinkConversationFacts(id, new Set(nodeIds));
+    const nodes = new Set(nodeIds);
+    const removed = pinpointStore.removeSources((source) => source.sessionId === id || nodes.has(source.nodeId));
+    await unlinkConversationFacts(id, nodes, removed);
     return true;
   });
 }
@@ -333,6 +337,7 @@ const loadMemory = () => {
   memory = m?.version === 1 && Array.isArray(m.commitments) ? m : { version: 1, commitments: [] };
   memoryTrusted = memory === m || !had;
   if (!Array.isArray(memory.facts)) memory.facts = []; // added later: older files have no facts yet
+  if (!Array.isArray(memory.pinpoints)) memory.pinpoints = [];
   return memory;
 };
 const saveMemory = ({ purge = false } = {}) => {
@@ -576,6 +581,7 @@ export async function applySynced({ commitments, facts }, basis) {
   const deleted = m.facts.filter(({ id }) => !ids.has(id)).map(({ id }) => id);
   m.commitments = commitments; m.facts = facts;
   for (const id of deleted) unlinkRelatedFacts(id);
+  pinpointStore.removeSources(({ factId }) => factId && !ids.has(factId));
   await saveMemory({ purge: deleted.length > 0 });
   return true;
 }
@@ -632,8 +638,7 @@ function unlinkRelatedFacts(id) {
   }
 }
 
-async function unlinkConversationFacts(id, nodeIds) {
-  let changed = false;
+async function unlinkConversationFacts(id, nodeIds, changed = false) {
   const withoutConversation = (source) => {
     if (source?.sessionId !== id && !nodeIds.has(source?.nodeId)) return source;
     const { sessionId, nodeId, ...rest } = source;
@@ -653,6 +658,41 @@ async function unlinkConversationFacts(id, nodeIds) {
   if (changed) await saveMemory({ purge: true });
 }
 
+function installedPlacement() {
+  const ply = process.env.GRIFFIN_REGION_PLY;
+  if (!ply) return createPlacement();
+  try {
+    const pointMap = mapPly(readFileSync(ply));
+    const directory = process.env.GRIFFIN_REGION_MAP_DIR ?? path.join(DIR, 'region-map');
+    const manifest = JSON.parse(readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
+    const map = readFileSync(path.join(directory, 'regions.bin'));
+    if (manifest.mapSha256 !== pointMap.manifest.mapSha256 || !map.equals(pointMap.map)) throw new Error('Map mismatch');
+    return createPlacement({ pointMap });
+  } catch {
+    console.error('[store] region map unavailable; using volume placement');
+    return createPlacement();
+  }
+}
+
+let placePinpoint;
+const pinpointStore = createPinpointStore({
+  records: () => loadMemory().pinpoints,
+  place: (...args) => (placePinpoint ??= installedPlacement())(...args),
+});
+export const listPinpoints = () => pinpointStore.list();
+export async function capturePinpoint(input) {
+  loadMemory();
+  if (memoryReadOnly || deletedSessions.has(input.source?.sessionId)) return null;
+  const candidate = provisionalPinpointExtractor.extract(input);
+  if (candidate?.kind === 'fact' && !input.fact) {
+    const fact = await addFact(candidate.content, { source: candidate.source, explicit: true, projectIds: input.projectIds });
+    return fact ? listPinpoints().find(({ sources }) => sources.some(({ factId }) => factId === fact.id)) ?? null : null;
+  }
+  const record = pinpointStore.capture(input);
+  if (record) await saveMemory();
+  return record;
+}
+
 /** Saves a fact, retaining metadata on a duplicate and respecting explicit corrections. */
 export async function addFact(text, metadata = {}) {
   if (deletedSessions.has(metadata.source?.sessionId)) return null;
@@ -666,6 +706,7 @@ export async function addFact(text, metadata = {}) {
     if (!same.corrections?.count && (same.verificationStatus !== 'verified' || meta.verificationStatus === 'verified')) Object.assign(same, { ...meta, relationships: [...(same.relationships ?? []), ...(meta.relationships ?? [])] });
     same.updatedAt = now;
     linkFact(same, metadata.source);
+if (metadata.explicit && !same.corrections?.count) pinpointStore.capture({ fact: same, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
     await saveMemory();
     return factView(same);
   }
@@ -673,8 +714,12 @@ export async function addFact(text, metadata = {}) {
   facts.push(f);
   linkFact(f, metadata.source);
   if (facts.length > FACT_CAP) {
-    for (const removed of facts.splice(0, facts.length - FACT_CAP)) unlinkRelatedFacts(removed.id);
+    for (const removed of facts.splice(0, facts.length - FACT_CAP)) {
+      unlinkRelatedFacts(removed.id);
+      pinpointStore.removeSources(({ factId }) => factId === removed.id);
+    }
   }
+  if (metadata.explicit) pinpointStore.capture({ fact: f, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
   await saveMemory();
   return factView(f);
 }
@@ -700,6 +745,10 @@ export async function correctFact(id, text, { explicit = false, ...metadata } = 
   }
   addRelationship(fact, { type: 'supersedes', id, revision: before.corrections.count });
   linkFact(fact, metadata.source, true);
+  const existing = pinpointStore.list().some(({ sources }) => sources.some(({ factId }) => factId === id));
+  if ((explicit || existing) && !pinpointStore.capture({ fact, source: metadata.source ?? fact.source, explicit: true })) {
+    pinpointStore.removeSources(({ factId }) => factId === id);
+  }
   await saveMemory();
   return factView(fact);
 }
@@ -730,6 +779,7 @@ export function touchFacts(ids) {
 export async function clearFacts() {
   const n = loadMemory().facts.length;
   memory.facts = [];
+  pinpointStore.removeSources(({ factId }) => !!factId);
   await saveMemory({ purge: true });
   return n;
 }
@@ -739,6 +789,7 @@ export async function forgetFact(id) {
   if (i < 0) return null;
   const [f] = facts.splice(i, 1);
   unlinkRelatedFacts(id);
+  pinpointStore.removeSources(({ factId }) => factId === id);
   await saveMemory({ purge: true });
   return f;
 }

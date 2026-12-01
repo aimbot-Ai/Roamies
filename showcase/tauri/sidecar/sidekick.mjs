@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
+  addFact, capturePinpoint, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -1723,6 +1723,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         userName, source: { type: 'user_correction', sessionId: session.id, ...(turnId && { nodeId: turnId }) }, onEvent: onCoreEvent,
       });
       await nextMessageLearn(turnWords, !!corrected || correctionNeedsClarification);
+      if (!corrected && !correctionNeedsClarification && !agentish) {
+        await capturePinpoint({ text: turnWords, source: { sessionId: session.id, nodeId: turnId }, projectIds: context.projectIds });
+      }
     }
     const responseFacts = pickFacts(turnWords || text);
     let responseSources = [];

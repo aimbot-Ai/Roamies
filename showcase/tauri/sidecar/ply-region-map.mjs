@@ -65,6 +65,8 @@ async function main([input, output = path.join(os.homedir(), 'griffin-steps23-28
   await writeFile(path.join(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// esbuild embeds this module in the sidecar entry point, where import.meta.url is sidekick.mjs.
+if (process.argv[1] && path.basename(process.argv[1]) === 'ply-region-map.mjs' &&
+    path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2)).catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

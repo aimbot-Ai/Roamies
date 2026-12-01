@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { createPinpointStore, createPlacement } from '../pinpoints.mjs';
+import { regionSegmenterV1 } from '../regions.mjs';
+
+let data = [];
+const open = () => createPinpointStore({ records: () => data });
+const source = { sessionId: 'session', nodeId: 'turn' };
+assert.equal(open().capture({ text: 'What should we do?', source }), null);
+const decision = open().capture({ text: 'We decided to ship on Friday.', source });
+assert.equal(regionSegmenterV1.regionAt(decision.anchor), 'frontal_lobe');
+data = JSON.parse(JSON.stringify(data));
+assert.deepEqual(open().list()[0].anchor, decision.anchor);
+assert.equal(open().capture({ text: 'Remember that the password is abcd', source }), null);
+assert.equal(open().removeSources((ref) => ref.sessionId === 'session'), true);
+assert.deepEqual(open().list(), []);
+const place = createPlacement({ pointMap: { map: Uint8Array.of(3), pointAt: () => ({ x: 220, y: -34, z: 245 }) } });
+assert.equal(place('id', 'temporal_lobe').pointIndex, 0);
+
+const { capturePinpoint, clearFacts, correctFact, deleteSession, forgetFact, listPinpoints, newSession, DIR } = await import('../store.mjs');
+const { readFile } = await import('node:fs/promises');
+const path = await import('node:path');
+const { id: sessionId } = newSession('mock', 'mock');
+const factPoint = await capturePinpoint({ text: 'Remember that I prefer black tea.', source: { sessionId, nodeId: 't1' } });
+const { factId } = factPoint.sources[0];
+await correctFact(factId, 'I prefer green tea.', { explicit: true, source: { sessionId, nodeId: 't2' } });
+assert.deepEqual(listPinpoints()[0].anchor, factPoint.anchor);
+assert.equal(listPinpoints()[0].content, 'I prefer green tea.');
+await forgetFact(factId);
+assert.deepEqual(listPinpoints(), []);
+await capturePinpoint({ text: 'We decided to ship on Friday.', source: { sessionId, nodeId: 't3' } });
+await capturePinpoint({ text: 'Remember that I prefer green tea.', source: { sessionId, nodeId: 't4' } });
+await clearFacts();
+assert.equal(listPinpoints().length, 1);
+await deleteSession(sessionId);
+assert.deepEqual(listPinpoints(), []);
+assert.deepEqual(JSON.parse(await readFile(path.join(DIR, 'memory.json'), 'utf8')).pinpoints, []);
