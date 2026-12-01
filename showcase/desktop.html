@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>G.R.I.F.F.I.N. on the desktop</title>
+<link rel="stylesheet" href="griffin/desktop.css">
 <style>
   /* Bubble and research-card text (the setup guide's body font). */
   @font-face { font-family: "Martian Mono"; src: url("onboarding/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
@@ -35,7 +36,24 @@
 </style>
 </head>
 <body>
-<canvas id="stage" aria-label="G.R.I.F.F.I.N. roaming the desktop"></canvas>
+<canvas id="stage" aria-label="Griffin desktop responses"></canvas>
+<div id="griffin-crosshair" aria-hidden="true" hidden></div>
+<div id="griffin-desktop-controls" hidden>
+  <button type="button" id="griffin-orb" aria-label="Griffin controls" aria-expanded="false" aria-controls="griffin-float-menu">
+    <canvas aria-hidden="true"></canvas>
+  </button>
+  <div id="griffin-state" hidden><span></span><button type="button" id="griffin-stop">Stop</button></div>
+  <div id="griffin-float-menu" aria-label="Griffin desktop controls" hidden>
+    <button type="button" data-action="talk">Talk / Listen</button>
+    <button type="button" data-action="type">Type</button>
+    <button type="button" data-action="look">Look at screen</button>
+    <button type="button" data-action="mode" id="griffin-work-mode" aria-pressed="false">Work Mode</button>
+    <button type="button" data-action="open">Open G.R.I.F.F.I.N.</button>
+    <button type="button" data-action="settings">Settings</button>
+    <button type="button" data-action="stop">Stop</button>
+    <p id="griffin-menu-note" role="status"></p>
+  </div>
+</div>
 <script src="roamies/core.js"></script>
 <script src="roamies/markdown.js"></script>
 <script src="roamies/sfx.js"></script>
@@ -51,7 +69,8 @@
 <script src="roamies/people.js"></script>
 <script src="roamies/10-dither.js"></script>
 <script src="roamies/12-sidekick.js"></script>
-<script>Roamie.bootDesktop(document.getElementById("stage")); document.fonts.load('500 13px "Martian Mono"'); document.fonts.load('500 13px "Roamies Arabic"', 'م'); document.fonts.load('500 13px "Roamies Arabic RTL"', 'م ');</script>
+<script>if (!new URLSearchParams(location.search).has('only')) window.ROAMIE_ONLY ??= ['sidekick']; // the characters stay in the repo but are never drawn by default
+  Roamie.bootDesktop(document.getElementById("stage")); document.fonts.load('500 13px "Martian Mono"'); document.fonts.load('500 13px "Roamies Arabic"', 'م'); document.fonts.load('500 13px "Roamies Arabic RTL"', 'م ');</script>
 <script src="roamies/ink3d.js"></script>
 <script src="roamies/world.js"></script>
 <script src="roamies/ink.js"></script>
@@ -59,6 +78,7 @@
 <script src="roamies/pen.js"></script>
 <script>document.fonts.load('800 16px "Doto"');</script>
 <script src="roamies/ask-bar.js"></script>
+<script src="griffin/voice-sphere.js"></script>
 <script src="roamies/notch.js"></script>
 <script src="roamies/app-events.js"></script>
 <script src="roamies/turn-controller.js"></script>

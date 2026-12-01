@@ -760,7 +760,7 @@
           if ((form === 'cursor' || look !== 'classic') && !clear) for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) setPx(gx, gy, PAL[0]);
           if (body && look !== 'classic') drawLook(bx, by, env);
           else if (form === 'cursor') {
-            if (body || plug?.ghost?.()) drawCursor(bx, by, shX, shY, shK);
+            if (body || (plug?.ghost?.() && !Roamie.drawVoiceSphere)) drawCursor(bx, by, shX, shY, shK);
           } else if (body) for (let gy = gy0; gy < gy1; gy++) {
             const y = (gy + 0.5) * P;
             for (let gx = gx0; gx < gx1; gx++) {
@@ -885,7 +885,7 @@
           // Snapped to whole screen pixels: a part-pixel shift resamples the dots unevenly, so they'd shimmer.
           const dpr = env.dpr || 1;
           if (glide) ctx.translate(Math.round((bx - Math.round(bx / P) * P) * dpr) / dpr, Math.round((by - Math.round(by / P) * P) * dpr) / dpr);
-          const crt = body || plug?.ghost?.() ? crtXform() : null, mx = morphXform();
+          const crt = body || (plug?.ghost?.() && !Roamie.drawVoiceSphere) ? crtXform() : null, mx = morphXform();
           if (crt) {
             ctx.save();
             ctx.translate(bx, by); ctx.scale(Math.max(crt.sx, 0.0001), crt.sy); ctx.translate(-bx, -by);

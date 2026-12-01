@@ -21,10 +21,7 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
   // ---------- look ----------
-  const INK = '#dcfff6', ACCENT = '#78ffe2';
-  // The LED levels JARVIS is drawn in (12-sidekick.js), level 0 never drawn here: the capsule is the dark.
-  const PAL = [null, 'rgb(14,92,96)', 'rgb(40,196,184)', 'rgb(120,255,226)', 'rgb(230,255,250)'];
-  const L = PAL.length - 1;
+  const INK = '#d6f7ff', ACCENT = '#0ecced';
   // Fillet where the capsule meets the top edge, flowing into the screen like the notch's own corners.
   const FILLET = 9;
   // Compact: the notch plus a wing either side for the globe and the status. Open: wide enough to read.
@@ -34,14 +31,14 @@
   const DROP_ROW = 40, GAP = 15;
 
   const css = `
-.nc { --ink: ${INK}; --ink-2: rgba(220,255,246,.62); --ink-3: rgba(220,255,246,.38); --accent: ${ACCENT};
+.nc { --ink: ${INK}; --ink-2: rgba(214,247,255,.62); --ink-3: rgba(214,247,255,.38); --accent: ${ACCENT};
   --w: 180px; --h: 32px; --r: 0px; --f: ${FILLET}px;
   --y: 0px; --gl: .4; --gr: .4; --glow-a: #6fd6ff; --glow-b: #2a6bff;
   position: fixed; top: var(--y); left: 50%; z-index: 9; box-sizing: border-box; width: var(--w); height: var(--h);
   transform-origin: 50% 0;
   /* Centred by its left edge (the host sets it from var(--w)), never a percentage translate: WebKit freezes those at
      the size an animation started at, so it came out off-centre. Squash and hover scale are set by the frame loop for
-     the same reason (no animation handed to the GPU). */ background: #000; color: var(--ink); border-radius: 0 0 var(--r) var(--r);
+     the same reason (no animation handed to the GPU). */ background: #030812; color: var(--ink); border-radius: 0 0 var(--r) var(--r);
   font: 400 12.5px/20px "Martian Mono", "Roamies Arabic", ui-monospace, Menlo, monospace;
   pointer-events: none; visibility: hidden; contain: layout style;
   transition: --w .46s cubic-bezier(.22, 1, .36, 1), --h .4s cubic-bezier(.22, 1, .36, 1), --r .4s cubic-bezier(.22, 1, .36, 1),
@@ -58,7 +55,7 @@
   top .42s cubic-bezier(.6, 0, .8, .35) .08s; }
 /* Drop: a floating pill, no fillets (the neck joins it to the notch instead), a shadow to lift it off the page. */
 .nc.drop::before, .nc.drop::after { display: none; }
-.nc.drop { background: #000; border-radius: var(--r); }
+.nc.drop { background: #030812; border-radius: var(--r); }
 .nc.drop.compact, .nc.drop.full { box-shadow: 0 12px 32px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(120, 190, 255, .07); }
 .nc.drop.hot { cursor: pointer; }
 .nc.drop.full.hot { cursor: default; }
@@ -71,7 +68,7 @@
    text keeps its final width, so it doesn't re-wrap while the card grows. */
 .nc.drop .nc-body { --cw: var(--w); top: 0; left: calc(50% - var(--cw) / 2); right: auto; width: var(--cw); padding: 14px 20px 16px;
   height: var(--row); overflow: hidden; box-sizing: border-box; opacity: 0;
-  background: #000; border-radius: 22px; pointer-events: none;
+  background: #030812; border-radius: 22px; pointer-events: none;
   box-shadow: 0 14px 36px rgba(0, 0, 0, .34), 0 2px 6px rgba(0, 0, 0, .3), 0 0 0 1px rgba(120, 190, 255, .07), inset 0 1px 0 rgba(255, 255, 255, .06);
   transition: opacity .12s ease .2s, --cw .32s cubic-bezier(.4, 0, .2, 1), height .3s cubic-bezier(.4, 0, .2, 1), top .32s cubic-bezier(.4, 0, .2, 1); }
 .nc.drop.full .nc-body { --cw: var(--bw, 440px); top: calc(var(--row) + 8px); height: var(--bh, auto); opacity: 1; pointer-events: auto;
@@ -80,7 +77,7 @@
 .nc.drop .nc-text { width: calc(var(--bw, 440px) - 40px + var(--sb)); }
 /* The pill (its black, glow and contents) stays above the card while it slides out from under it. */
 .nc.drop .nc-skin, .nc.drop .nc-row { z-index: 1; }
-.nc.drop .nc-skin { background: #000; }
+.nc.drop .nc-skin { background: #030812; }
 .nc.drop .nc-globe { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #0b1626 0, #000 72%);
   box-shadow: 0 0 0 2px #070a12, 0 0 0 3.5px rgba(255, 255, 255, .08), inset 0 0 6px #000; }
 
@@ -127,7 +124,7 @@
 .nc[data-mode="error"] { --glow-a: #ffcf86; --glow-b: #ff6a2f; }
 @property --glow-a { syntax: '<color>'; inherits: true; initial-value: #6fd6ff; }
 @property --glow-b { syntax: '<color>'; inherits: true; initial-value: #2a6bff; }
-.nc-mark { flex: none; color: #fff; font: 800 15px/1 "Doto", "Martian Mono", "Roamies Arabic", ui-monospace, monospace;
+.nc-mark { flex: none; color: #fff; font: 800 15px/1 "Segoe UI", "Martian Mono", "Roamies Arabic", ui-monospace, monospace;
   letter-spacing: .02em; text-shadow: 0 0 10px rgba(0, 30, 90, .55); white-space: nowrap; }
 .nc:not(.drop) .nc-globe { order: -1; }
 .nc:not(.drop) .nc-status { margin-left: auto; }
@@ -137,7 +134,7 @@
 .nc.closing .nc-row, .nc.closing .nc-body { opacity: 0; transition: opacity .1s ease; }
 /* desktop.html pins every canvas to the page's top-left (the sidekick's stage): not these. */
 .nc canvas { position: static; left: auto; top: auto; transform: none; will-change: auto; cursor: inherit; touch-action: auto; }
-.nc-globe { flex: none; width: 28px; height: 28px; image-rendering: pixelated; }
+.nc-globe { flex: none; width: 28px; height: 28px;  }
 .nc-status { flex: none; display: flex; align-items: center; gap: 8px; color: var(--ink); text-shadow: 0 0 10px rgba(0, 30, 90, .55); white-space: nowrap; max-width: 300px;
   overflow: hidden; text-overflow: ellipsis; }
 .nc.full .nc-status { max-width: none; }
@@ -159,7 +156,7 @@
 .nc-goo .g-layer { position: absolute; inset: 0; }
 .nc-goo .g-fill { filter: url(#nc-fill-f); }
 .nc-goo .g-rim, .nc-goo .g-drop { display: none !important; }
-.nc-goo i { position: absolute; display: block; background: #000; }
+.nc-goo i { position: absolute; display: block; background: #030812; }
 .nc-goo .g-notch { border-radius: 0 0 14px 14px; }
 .nc-goo .g-drop { border-radius: 50%; }
 .nc-goo .g-tongue { border-radius: 0 0 50% 50% / 0 0 16px 16px; }
@@ -175,11 +172,11 @@
    system draws it over the content (macOS's default) or beside it; the words keep the same width either way. */
 .nc-text { --sb: 12px; margin: 0 calc(-1 * var(--sb)) 0 0; padding-right: var(--sb); box-sizing: border-box; scrollbar-gutter: stable;
   max-height: ${MAX_BODY}px; overflow: hidden auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink);
-  scrollbar-width: thin; scrollbar-color: rgba(120,255,226,.35) transparent;
+  scrollbar-width: thin; scrollbar-color: rgba(114,230,255,.35) transparent;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
 /* Long replies scroll (wheel or trackpad); the edges fade only where there's more to see. */
 .nc-text::-webkit-scrollbar { width: 6px; }
-.nc-text::-webkit-scrollbar-thumb { background: rgba(120,255,226,.35); border-radius: 3px; }
+.nc-text::-webkit-scrollbar-thumb { background: rgba(114,230,255,.35); border-radius: 3px; }
 .nc-text::-webkit-scrollbar-track { background: transparent; }
 .nc-text.top { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%); }
 .nc-text.end { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px); }
@@ -189,7 +186,7 @@
 .nc-line:dir(rtl) { font-family: "Roamies Arabic RTL", "Martian Mono", "Roamies Arabic", ui-monospace, Menlo, monospace; }
 .nc-choices { display: flex; gap: 8px; margin-top: 12px; }
 .nc-choices button { font: inherit; letter-spacing: inherit; border-radius: 999px; padding: 4px 14px; cursor: pointer;
-  border: 1px solid rgba(120,255,226,.45); background: transparent; color: var(--ink); }
+  border: 1px solid rgba(114,230,255,.45); background: transparent; color: var(--ink); }
 .nc-choices button:first-child { background: var(--accent); border-color: var(--accent); color: #000; }
 .nc-choices button.sel { outline: 2px solid var(--ink); outline-offset: 2px; }
 .nc-choices button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -351,7 +348,6 @@
   // ---------- state ----------
   const st = { mode: null, open: false, text: '', heard: '', mic: 0, lingerAt: 0, linger: 0, speech: null, prompt: null, hover: false, closeT: 0, folded: false, px: null, py: null, g: 0.4, look: 'classic', liq: null, follow: true };
   let raf = 0, last = 0;
-  const jst = { t: 0, dt: 0.016, mode: null, act: null, actA: 0, open: 1, look: [0, 0], sq: 0, wide: 0, dizzy: 0, happy: 0, sleepy: 0, voice: null, heard: 0 };
 
   // The status slot (the waveform or the words) changes with a little motion: the old content lifts and blurs away,
   // the pill starts resizing for the new content at once, and the new content settles in once there's room for it.
@@ -481,54 +477,17 @@
   // It takes clicks only while it has buttons or something to read (hovering keeps it open).
   const hot = (on) => el.classList.toggle('hot', !!on);
 
-  // ---------- the globe ----------
-  const CELLS = 28;
   const gctx = globe.getContext('2d');
+  let sphereTime = 0;
   const drawGlobe = (dt) => {
-    const dpr = devicePixelRatio || 1, px = Math.max(1, Math.round(dpr));
-    if (globe.width !== CELLS * px) { globe.width = globe.height = CELLS * px; }
-    gctx.clearRect(0, 0, globe.width, globe.height);
-    const buf = new Map();
-    const put = (x, y, l) => {
-      const gx = Math.round(x), gy = Math.round(y);
-      if (gx < 0 || gy < 0 || gx >= CELLS || gy >= CELLS) return;
-      const k = gy * CELLS + gx;
-      if ((buf.get(k) ?? 0) < l) buf.set(k, l);
-    };
-    const playing = R.voiceOut?.playing?.();
-    jst.dt = dt; jst.t += dt;
-    jst.mode = st.mode === 'error' ? null : playing ? 'talk' : st.mode === 'tool' ? 'think' : st.mode;
-    jst.voice = playing ? R.voiceOut.level() : null;
-    jst.heard = st.mic;
-    jst.happy = st.mode === 'done' ? 0.6 : 0;
-    jst.mouth = playing ? (jst.voice > 0.35 ? 'talk2' : jst.voice > 0.08 ? 'talk1' : null) : st.mode === 'error' ? 'frown' : null;
-    jst.brow = st.mode === 'think' || st.mode === 'tool' ? 'raised' : null;
-    const k = { put, L, th: () => 0 };
-    const person = R.people?.[st.look];
-    // The lens shows whoever was picked: JARVIS's globe, a person (head and shoulders), or the Roamie's blob.
-    if (person) person.body(k, CELLS / 2 - 0.5, CELLS / 2 + 3, 10, jst);
-    else if (st.look === 'jarvis' || !st.look || !R.jarvis) R.jarvis?.body(k, CELLS / 2 - 0.5, CELLS / 2 - 0.5, 10.5, jst);
-    else blob(put, jst);
-    for (const [k, l] of buf) {
-      gctx.fillStyle = PAL[clamp(l, 1, L)];
-      gctx.fillRect((k % CELLS) * px, Math.floor(k / CELLS) * px, px, px);
-    }
-  };
-
-  // The original Roamie in the lens: a glowing goo blob that breathes and talks, two dark eyes that blink and look.
-  const blob = (put, s) => {
-    const c = CELLS / 2 - 0.5, v = s.voice ?? (s.mode === 'listen' ? s.heard * 0.6 : 0);
-    const rx = 9 + v * 1.4, ry = 8.2 - v * 0.6 + 0.3 * Math.sin(s.t * 2.2), cy = c + 1.5;
-    const ex = Math.round(s.look[0] * 1.6), ey = Math.round(s.look[1] * 1.2), blink = (s.t % 4.2) < 0.12;
-    for (let y = -11; y <= 11; y++) for (let x = -11; x <= 11; x++) {
-      const d = (x * x) / (rx * rx) + (y * y) / (ry * ry);
-      if (d > 1) continue;
-      // Eyes: holes in the light (2 tall, 1 when blinking); the mouth opens with the voice.
-      const eye = (x === -3 + ex || x === 3 + ex) && (blink ? y === -1 + ey : y >= -2 + ey && y <= -1 + ey);
-      const mouth = v > 0.1 && x >= -1 && x <= 1 && y >= 2 && y <= 2 + Math.round(v * 2.5);
-      if (eye || mouth) continue;
-      put(c + x, cy + y, d < 0.35 ? 4 : d < 0.7 ? 3 : 2);
-    }
+    const ratio = devicePixelRatio || 1, size = Math.round(30 * ratio);
+    if (globe.width !== size) globe.width = globe.height = size;
+    const speaking = R.voiceOut?.playing?.();
+    const phase = st.mode === 'listen' ? 'listening' : speaking ? 'speaking' :
+      st.mode === 'think' || st.mode === 'tool' ? 'working' : 'idle';
+    sphereTime += dt;
+    R.drawVoiceSphere?.(gctx, size / 2, size / 2, size * .30, phase,
+      phase === 'listening' ? st.mic : speaking ? R.voiceOut.loudness() : 0, reduced.matches ? 0 : sphereTime);
   };
 
   // ---------- the waveform ----------
@@ -710,18 +669,10 @@
     }
   };
 
-  // Drop: the lens looks at the cursor. The pill itself stays put under the notch.
   const dropStep = () => {
     const now = performance.now();
     jellyStep(now);
-    const r = el.getBoundingClientRect();
     liquidStep(now);
-    let look = [0, 0];
-    if (st.open && !st.liq && st.px != null) {
-      const cx = r.left + r.width / 2, cy = r.top + r.height / 2, dx = st.px - cx, dy = st.py - cy, dist = Math.hypot(dx, dy);
-      if (dist < 520) look = [clamp(dx / 260, -1, 1), clamp(dy / 200, -1, 1)];
-    }
-    jst.look = look;
   };
 
   // ---------- pointer ----------
@@ -806,8 +757,6 @@
     get style() { return drop() ? 'drop' : 'spread'; },
     // The name on the capsule: the look's own (JARVIS, Roamie, …).
     set name(v) { $('.nc-mark').textContent = String(v || 'Griffin'); if (st.open) apply(shape); },
-    // The look in the lens: 'jarvis', a person ('anime', 'sarah', 'adrian', 'rita', 'ultren', 'glayos'), or 'classic' (the Roamie blob).
-    set look(v) { st.look = String(v || 'classic'); jst.swing = null; },
     set style(v) {
       const d = v === 'drop';
       if (d === drop()) return;

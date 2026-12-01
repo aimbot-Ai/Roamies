@@ -8,24 +8,18 @@
 (() => {
   const R = window.Roamie;
   const css = `
-.rp { --bg: #051214; --panel: #071a1c; --ink: #e8fffa; --ink-2: #b4d8d1; --ink-3: #8ab8b0; --accent: #78ffe2;
-  --line-hi: #2f7c74; --line-hot: #4fbfa9; --s: 2px; --ease: cubic-bezier(.2, .8, .2, 1);
-  --notch: polygon(
-    calc(var(--s) * 2) 0, calc(100% - var(--s) * 2) 0, calc(100% - var(--s) * 2) var(--s), calc(100% - var(--s)) var(--s),
-    calc(100% - var(--s)) calc(var(--s) * 2), 100% calc(var(--s) * 2), 100% calc(100% - var(--s) * 2),
-    calc(100% - var(--s)) calc(100% - var(--s) * 2), calc(100% - var(--s)) calc(100% - var(--s)),
-    calc(100% - var(--s) * 2) calc(100% - var(--s)), calc(100% - var(--s) * 2) 100%, calc(var(--s) * 2) 100%,
-    calc(var(--s) * 2) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - var(--s) * 2),
-    0 calc(100% - var(--s) * 2), 0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s));
+.rp { --bg: #030812; --panel: #0b1930; --ink: #d6f7ff; --ink-2: #b5d3e6; --ink-3: #94b5cc; --accent: #0ecced;
+  --line-hi: #305b86; --line-hot: #389cff; --s: 2px; --ease: cubic-bezier(.2, .8, .2, 1);
+  --notch: inset(0 round 10px);
   position: fixed; z-index: 5; width: 380px; display: flex; flex-direction: column;
   background: var(--line-hot); clip-path: var(--notch); padding: 2px; box-sizing: border-box;
   font: 400 12.5px/1.6 "Martian Mono", "Roamies Arabic", ui-monospace, Menlo, monospace; color: var(--ink);
-  filter: drop-shadow(0 0 10px rgba(120, 255, 226, .18)) drop-shadow(0 8px 22px rgba(0, 0, 0, .45));
+  filter: drop-shadow(0 0 10px rgba(114, 230, 255, .18)) drop-shadow(0 8px 22px rgba(0, 0, 0, .45));
   opacity: 0; transform: translateX(-8px) scale(.98); transform-origin: top left;
   transition: opacity .16s var(--ease), transform .16s var(--ease); pointer-events: auto; cursor: default; }
 .rp.on { opacity: 1; transform: none; }
-.rp-in { background: rgba(5, 18, 20, .97); color: var(--ink); clip-path: var(--notch); display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.rp-head { display: flex; align-items: center; gap: 8px; padding: 9px 8px 8px 14px; border-bottom: 1px solid #12302e; cursor: grab; touch-action: none; user-select: none; }
+.rp-in { background: rgba(5, 14, 28, .97); color: var(--ink); clip-path: var(--notch); display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.rp-head { display: flex; align-items: center; gap: 8px; padding: 9px 8px 8px 14px; border-bottom: 1px solid #1d3656; cursor: grab; touch-action: none; user-select: none; }
 .rp.drag .rp-head { cursor: grabbing; }
 .rp.drag { transition: none; }
 .rp-dot { width: 6px; height: 6px; background: var(--accent); box-shadow: 0 0 6px var(--accent); flex: none; }
@@ -59,15 +53,15 @@
 .rp-body li > ul, .rp-body li > ol { margin: 6px 0 0; }
 .rp-body blockquote { margin: 0 0 8px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-hi); color: var(--ink-2); }
 .rp-body blockquote p { margin: 0 0 4px; }
-.rp-body pre { margin: 0 0 10px; padding: 9px 11px; background: #030c0d; border: 1px solid #12302e; overflow-x: auto;
+.rp-body pre { margin: 0 0 10px; padding: 9px 11px; background: #030c0d; border: 1px solid #1d3656; overflow-x: auto;
   font: 400 11.5px/1.55 "Martian Mono", "Roamies Arabic", ui-monospace, monospace; color: var(--ink-2); white-space: pre; }
 .rp-body pre code { color: inherit; }
-.rp-body hr { border: 0; border-top: 1px solid #12302e; margin: 10px 0; }
+.rp-body hr { border: 0; border-top: 1px solid #1d3656; margin: 10px 0; }
 .rp-table { overflow-x: auto; margin: 0 0 10px; }
 .rp-body table { border-collapse: collapse; font-size: 11.5px; line-height: 1.45; min-width: 100%; }
-.rp-body th, .rp-body td { text-align: left; padding: 5px 9px; border-bottom: 1px solid #12302e; vertical-align: top; color: var(--ink-2); }
+.rp-body th, .rp-body td { text-align: left; padding: 5px 9px; border-bottom: 1px solid #1d3656; vertical-align: top; color: var(--ink-2); }
 .rp-body th { color: var(--ink); font-weight: 600; border-bottom-color: var(--line-hi); }
-.rp-src { margin: 10px 0 0; padding-top: 9px; border-top: 1px solid #12302e; font-size: 11px; line-height: 1.5; color: var(--ink-3); }
+.rp-src { margin: 10px 0 0; padding-top: 9px; border-top: 1px solid #1d3656; font-size: 11px; line-height: 1.5; color: var(--ink-3); }
 .rp-caret { display: inline-block; width: 7px; height: 1.05em; vertical-align: -0.15em; background: var(--accent); margin-left: 2px; animation: rp-blink .9s steps(2, jump-none) infinite; }
 @keyframes rp-blink { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .rp { transform: none; transition: opacity .1s linear; } .rp.busy .rp-dot, .rp-caret { animation: none; } }

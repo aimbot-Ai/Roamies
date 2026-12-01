@@ -24,7 +24,7 @@
   };
 
   // ---------- pixel-art file icons: 12x12 grids in the teal family ----------
-  const INK = { k: '#051214', d: '#0e5c60', m: '#28c4b8', a: '#78ffe2', h: '#e6fffa' };
+  const INK = { k: '#030812', d: '#043780', m: '#389cff', a: '#0ecced', h: '#d6f7ff' };
   const blank = () => Array.from({ length: 12 }, () => Array(12).fill('.'));
   const put = (g, cells, ch) => { for (const [r, c] of cells) if (g[r]?.[c] != null) g[r][c] = ch; };
   const row = (g, r, c0, c1, ch) => { for (let c = c0; c <= c1; c++) g[r][c] = ch; };
@@ -72,7 +72,7 @@
   };
 
   // ---------- the mini agent ----------
-  const PAL = [[4, 16, 18], [14, 92, 96], [40, 196, 184], [120, 255, 226], [230, 255, 250]].map((c) => `rgb(${c.join(',')})`);
+  const PAL = [[3, 8, 18], [4, 55, 128], [56, 156, 255], [14, 204, 237], [214, 247, 255]].map((c) => `rgb(${c.join(',')})`);
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const ease = (u) => 1 - Math.pow(1 - clamp(u, 0, 1), 3);
@@ -91,7 +91,19 @@
 
   // The dithered blob: an ellipse lit from the top left, pushed through bayer4 into the palette, dot by dot.
   // Coordinates in device pixels; rot turns the ellipse (flying along its path).
+  // On the desktop Griffin has no face or body: an agent is a small voice sphere (griffin/voice-sphere.js) instead.
+  function orb(ctx, cx, cy, r, sx, sy, rot, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(cx, cy); ctx.rotate(rot); ctx.scale(sx, sy);
+    const g = ctx.createRadialGradient(-r * 0.26, -r * 0.32, 0, 0, 0, r);
+    g.addColorStop(0, '#d6f7ff'); g.addColorStop(0.24, '#0ecced'); g.addColorStop(0.62, '#025ec4'); g.addColorStop(1, '#043780');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
   function blob(ctx, cx, cy, r, sx, sy, rot, cell, alpha = 1) {
+    if (R.drawVoiceSphere) return orb(ctx, cx, cy, r, sx, sy, rot, alpha);
     const dot = cell - 1, cs = Math.cos(-rot), sn = Math.sin(-rot), reach = r * Math.max(sx, sy) + cell;
     ctx.globalAlpha = alpha;
     for (let gy = Math.floor((cy - reach) / cell); gy <= Math.ceil((cy + reach) / cell); gy++) {
@@ -108,6 +120,7 @@
     ctx.globalAlpha = 1;
   }
   function eyes(ctx, cx, cy, r, sx, sy, cell, open = 1, look = [0, 0]) {
+    if (R.drawVoiceSphere) return;
     const h = open >= 1 ? 2 : 1;
     for (const s of [-1, 1]) {
       const ex = Math.round((cx + s * r * 0.34 * sx + look[0] * cell) / cell) * cell, ey = Math.round((cy - r * 0.12 * sy + look[1] * cell) / cell) * cell;
@@ -152,7 +165,7 @@
     if (pose === 'work') {
       cy += Math.sin(T * 2.4 + seed) * 1.2 * dpr; sy = 1 + Math.sin(T * 4.8 + seed) * 0.03; sx = 2 - sy;
       blob(ctx, cx, cy, r, sx, sy, 0, cell); eyes(ctx, cx, cy, r, sx, sy, cell, open, [0.3, 0]);
-      if (glyph && GLYPHS[glyph]) bits(ctx, GLYPHS[glyph], S - 7 * dpr, 0, Math.max(1, Math.round(dpr)), G?.HOT ?? '#e6fffa');
+      if (glyph && GLYPHS[glyph]) bits(ctx, GLYPHS[glyph], S - 7 * dpr, 0, Math.max(1, Math.round(dpr)), G?.HOT ?? '#d6f7ff');
       return;
     }
     if (pose === 'wait') {
@@ -161,8 +174,8 @@
       blob(ctx, cx, cy - hop + (1 - sy) * r, r, sx, sy, 0, cell); eyes(ctx, cx, cy - hop, r, sx, sy, cell, 1, [0, -1]);
       // A pixel "?" in a small bubble, top right.
       const px = Math.max(1, Math.round(dpr)), bx = S - 8 * dpr, by = 0;
-      ctx.fillStyle = 'rgba(5,18,20,0.95)'; ctx.fillRect(bx - px, by, 7 * px, 9 * px);
-      bits(ctx, ASK, bx, by + px, px, G?.ACC ?? '#78ffe2');
+      ctx.fillStyle = 'rgba(5,14,28,0.95)'; ctx.fillRect(bx - px, by, 7 * px, 9 * px);
+      bits(ctx, ASK, bx, by + px, px, G?.ACC ?? '#0ecced');
       return;
     }
     if (pose === 'done') {
@@ -173,7 +186,7 @@
       // Sparkles, then the pen's tick (agent-cards.js draws the same mark).
       if (!reduce && t < 1.2) for (let i = 0; i < 4; i++) {
         const a = -Math.PI / 2 + (i - 1.5) * 0.9, d = 6 + t * 8, f = clamp(1 - Math.abs(t - 0.5) / 0.6, 0, 1);
-        ctx.globalAlpha = f; ctx.fillStyle = i % 2 ? (G?.ACC ?? '#78ffe2') : (G?.HOT ?? '#e6fffa');
+        ctx.globalAlpha = f; ctx.fillStyle = i % 2 ? (G?.ACC ?? '#0ecced') : (G?.HOT ?? '#d6f7ff');
         const x = size / 2 + Math.cos(a) * (size * 0.3 + d) - 1, y = size / 2 - 4 + Math.sin(a) * (size * 0.3 + d) - 1;
         ctx.fillRect(x, y - 1, 1, 3); ctx.fillRect(x - 1, y, 3, 1);
       }

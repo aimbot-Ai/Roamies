@@ -295,7 +295,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'G.R.I.F.F.I.N. isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'G.R.I.F.F.I.N. isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, onScreenAccess = () => {} }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -327,13 +327,18 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       return c;
     };
   }
-  async function hands(...args) {
+  let activeHands = 0;
+  const hands = (...args) => handsWithSignal(args);
+  async function handsWithSignal(args, signal) {
+    signal?.throwIfAborted();
     if (!CAN_RUN) throw new Error('This needs the G.R.I.F.F.I.N. app.');
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked. Window commands move or focus things too; the read-only ones don't.
     const wmAction = args[0] === 'wm' ? (() => { try { return JSON.parse(args[1]).action; } catch { return null; } })() : null;
-    const acting = args[0] === 'act' || (args[0] === 'wm' && !['list', 'monitors', 'workspaces'].includes(wmAction));
-    if (acting) ui({ kind: 'hands', on: true });
+    const acting = ['act', 'pointer'].includes(args[0]) || (args[0] === 'wm' && !['list', 'monitors', 'workspaces'].includes(wmAction));
+    const reading = ['capture', 'select', 'ui', 'find-text', 'ocr-find', 'refine'].includes(args[0]);
+    if (reading) onScreenAccess(true);
+    if (acting && activeHands++ === 0) ui({ kind: 'hands', on: true });
     // While it acts, the Sidekick hops to where each step lands. Only the spot is passed on, never what is typed.
     const onLine = acting ? (line) => {
       if (line[0] !== '@') return;
@@ -343,7 +348,13 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       else if (ev.ev === 'step' && Array.isArray(ev.bounds) && ev.bounds.length === 4 && ev.bounds.every(Number.isFinite)) ui({ kind: 'hands', step: { bounds: ev.bounds, ...(ev.do === 'hover' ? { hover: true } : {}) } });
     } : undefined;
     let r;
-    try { r = await runHands(args, { timeout: 120_000, onLine }); } finally { if (acting) ui({ kind: 'hands', on: false }); }
+    try {
+      r = await runHands(args, { timeout: 120_000, onLine, signal });
+      signal?.throwIfAborted();
+    } finally {
+      if (acting && --activeHands === 0) ui({ kind: 'hands', on: false });
+      if (reading) onScreenAccess(false);
+    }
     let res;
     try { res = JSON.parse(r.stdout.trim().split('\n').pop() || '{}'); } catch { throw new Error(`hands helper failed: ${r.stderr.trim().slice(0, 200) || 'no output'}`); }
     if (res.ok === false && !res.cancelled) {
@@ -380,7 +391,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // Only the yes/no is skipped (skipAllow: the user turned "Skip Allow prompts" on). BLOCK verdicts never reach here.
   async function confirm(question, ctx) {
     if (skipAllow()) return true;
-    const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
+    const answer = await ask({ placeholder: question, choices: ['Accept', 'Deny'] }, ctx?.signal);
     return isYes(answer);
   }
 
@@ -406,7 +417,12 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   }
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
-  async function screenshot({ target = 'screen' } = {}, ctx) {
+  async function screenshot(args, ctx) {
+    onScreenAccess(true);
+    try { return await captureScreen(args, ctx); }
+    finally { onScreenAccess(false); }
+  }
+  async function captureScreen({ target = 'screen' } = {}, ctx) {
     const file = path.join(os.tmpdir(), `sidekick-${Date.now()}.jpg`);
     // Windows without the helper (or when it fails on the whole screen): PowerShell's screenshot below.
     const viaHands = CAN_RUN;
@@ -981,7 +997,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
           // macOS and Windows ids are numbers; Linux (Hyprland) ids are hex strings. Keep each helper's shape.
           const winId = t.startsWith('window:') ? t.slice(7) : '';
           const plan = { steps: mapped, ...(t === 'front' ? {} : t.startsWith('window:') ? { window: /^\d+$/.test(winId) ? Number(winId) : winId } : { app: t }) };
-          const act = () => hands('act', JSON.stringify(plan));
+          const act = () => handsWithSignal(['act', JSON.stringify(plan)], ctx?.signal);
           let res;
           try {
             try { res = await act(); }
@@ -1327,5 +1343,5 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     const b = r?.window?.bounds;
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
-  return { tools, hands, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
+  return { tools, hands, handsWithSignal, whereNow, frontNow, frontBounds, ink: inkEvents, nextTurn: () => ++turn };
 }

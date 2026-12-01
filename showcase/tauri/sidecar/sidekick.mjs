@@ -90,7 +90,8 @@ console.log = console.info = (...a) => console.error(...a);
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 // While the setup guide is open, Sidekick talks through it instead of the desktop overlay.
 let onboarding = false;
-let micListening = false;
+let micListening = false, screenAccess = 0, controlActive = false;
+const privacyState = () => ({ eyes: screenAccess > 0, control: controlActive });
 let focusBlock = null, focusTimer = null; // focus mode (below)
 let firedReminders = []; // [{ id, at }]: what went off lately, so "snooze" alone knows which (snooze.mjs)
 let syncInfo = { at: null, error: null }, syncing = null, syncSoonTimer = null, syncKey = null, syncAllowOnce = false; // memory sync (below)
@@ -107,7 +108,7 @@ onSessionChange((id) => chatMemory.update(id).catch(() => {
   operationalMemory.create({ kind: 'problem', code: 'index_unavailable', group: 'runtime' }).catch(() => {});
 }));
 const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }), {
-  state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot(), listening: micListening }),
+  state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot(), listening: micListening, privacy: privacyState() }),
 });
 // Allow prompts: each is answered once, from whichever window gets there first. A question nobody answers counts as a
 // no after ten minutes, a background agent's after a day.
@@ -141,7 +142,16 @@ const askSummary = (text) => { const t = redact(String(text ?? '')).replace(/\s+
 // Mic and voice levels (0 to 1), to every window. The voice's come from the one window that plays it.
 const meters = createMeters({ emit: appEvents.broadcast });
 const playback = createPlayback();
+function onScreenAccess(on) {
+  const wasOn = screenAccess > 0;
+  screenAccess += on ? 1 : -1;
+  if (wasOn !== (screenAccess > 0)) appEvents.publish('privacy.changed', privacyState());
+}
 const ui = (msg) => {
+  if (msg.kind === 'hands' && typeof msg.on === 'boolean' && msg.on !== controlActive) {
+    controlActive = msg.on;
+    appEvents.publish('privacy.changed', privacyState());
+  }
   const a = msg.kind === 'agents' && msg.e?.agent;
   if (a) appEvents.publish('agent.state', { agentId: a.id, status: a.state });
   if (msg.kind === 'speech') {
@@ -756,7 +766,8 @@ const userName = (() => {
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
-const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
+const { tools, hands, handsWithSignal, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
+  onScreenAccess,
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders,
   allowActions: () => config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, ui, ask, openUrl, userName,
@@ -2876,13 +2887,14 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); snapSelection?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
     say('Fresh start. What are we doing?', 'happy');
   } else if (id.startsWith('forget:')) { await editMemoryFromUI(id.slice(7), 'delete'); menu(); }
   else if (id === 'panel') send({ type: 'panel_show' });
+  else if (id === 'open_griffin') send({ type: 'open_griffin' });
   else if (id === 'quit') send({ type: 'quit' });
   // The panel asks first in its own words, so this one doesn't ask again.
   else if (id === 'forgetall:yes') { const n = await clearFacts(); menu(); panelNote(`Forgot ${n} thing${n === 1 ? '' : 's'}.`); }
@@ -3109,8 +3121,12 @@ async function areaSnap() {
   try {
     emitActivity({ regionId: 'occipital_lobe', capability: 'vision', phase: 'start' });
     let res;
-    try { res = await hands('select', file); }
-    finally { emitActivity({ regionId: 'occipital_lobe', capability: 'vision', phase: 'end' }); }
+    const selection = snapSelection = new AbortController();
+    try { res = await handsWithSignal(['select', file], selection.signal); }
+    finally {
+      snapSelection = null;
+      emitActivity({ regionId: 'occipital_lobe', capability: 'vision', phase: 'end' });
+    }
     if (res.cancelled) return;
     await fitImage(file);
     snap = { image: await imageBlock(file, 'image/png'), at: Date.now() };
@@ -3130,10 +3146,10 @@ async function areaSnap() {
     const s = snap; snap = null;
     enqueue(q.trim() || 'What is this? Explain it simply.', { image: s.image });
   } catch (e) {
-    say(problem('screen', e).text, 'concerned');
+    if (e?.name !== 'AbortError') say(problem('screen', e).text, 'concerned');
   } finally { snapping = false; fs.unlink(file).catch(() => {}); }
 }
-let snapping = false;
+let snapping = false, snapSelection = null;
 // Words said while ⌃⌥ was held, maybe with an area marked by drawing on the screen at the same time.
 async function onSpoken(text, area) {
   if (!area?.file) return enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });

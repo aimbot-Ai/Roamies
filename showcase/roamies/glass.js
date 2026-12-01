@@ -4,8 +4,8 @@
   const R = window.Roamie;
   if (!R || typeof document === 'undefined') return;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const ACC = '#78ffe2', HOT = '#e6fffa', MID = '#28c4b8', DEEP = '#0e5c60', EDGE = 'rgba(3,39,34,0.6)';
-  const GLASS = 'rgba(6,22,24,0.94)', TEXT = '#dcfff6', DIM = '#8ab8b0', CORAL = '#ff8a7a', NOTE = '#e9a196';
+  const ACC = '#0ecced', HOT = '#d6f7ff', MID = '#389cff', DEEP = '#043780', EDGE = 'rgba(3,8,18,0.6)';
+  const GLASS = 'rgba(5,14,28,0.94)', TEXT = '#d6f7ff', DIM = '#94b5cc', CORAL = '#ff8a7a', NOTE = '#e9a196';
   const MONO = '"Martian Mono", "Roamies Arabic", ui-monospace, monospace';
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const rgba = (h, a) => `rgba(${hex(h).join(',')},${a})`;
@@ -35,9 +35,33 @@
   }
   const steppedPath = (x, y, w, h, c, tail) => { const p = new Path2D(); stepped(x, y, w, h, c, tail).forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); p.closePath(); return p; };
 
+  // A rounded card, its tail (same options as stepped) one smooth point.
+  const rounded = (x, y, w, h, r, tail) => {
+    const path = new Path2D(), c = Math.min(r, w / 2, h / 2);
+    if (!tail) { path.roundRect(x, y, w, h, c); return path; }
+    const R0 = x + w, B = y + h, across = tail.side === 'top' || tail.side === 'bottom', half = (tail.w ?? 14) / 2;
+    const at = across ? clamp(tail.at, Math.min(x + w / 2, x + c + half + 2), Math.max(x + w / 2, R0 - c - half - 2)) : clamp(tail.at, Math.min(y + h / 2, y + c + half + 2), Math.max(y + h / 2, B - c - half - 2));
+    const reach = (to, edge, dir) => edge + dir * clamp((to - edge) * dir, 6, tail.max ?? 18);
+    const to = tail.to ?? [at, at];
+    const tip = { top: () => [clamp(to[0], at - 14, at + 14), reach(to[1], y, -1)], bottom: () => [clamp(to[0], at - 14, at + 14), reach(to[1], B, 1)],
+      left: () => [reach(to[0], x, -1), clamp(to[1], at - 14, at + 14)], right: () => [reach(to[0], R0, 1), clamp(to[1], at - 14, at + 14)] }[tail.side]?.();
+    const point = (side, a, b) => { if (tip && tail.side === side) { path.lineTo(...a); path.lineTo(...tip); path.lineTo(...b); } };
+    path.moveTo(x + c, y);
+    point('top', [at - half, y], [at + half, y]);
+    path.arcTo(R0, y, R0, y + c, c);
+    point('right', [R0, at - half], [R0, at + half]);
+    path.arcTo(R0, B, R0 - c, B, c);
+    point('bottom', [at + half, B], [at - half, B]);
+    path.arcTo(x, B, x, B - c, c);
+    point('left', [x, at + half], [x, at - half]);
+    path.arcTo(x, y, x + c, y, c);
+    path.closePath();
+    return path;
+  };
+
   // Dark glass with a soft shadow, the accent edge with its glow, and a glint along the top.
   function chrome(c, x, y, w, h, o = {}) {
-    const path = o.path || steppedPath(x, y, w, h, o.corner ?? 8, o.tail), edge = o.edge || ACC;
+    const path = o.path || rounded(x, y, w, h, o.corner ?? 11, o.tail), edge = o.edge || ACC;
     c.save();
     c.fillStyle = GLASS; c.shadowColor = 'rgba(0,0,0,0.35)'; c.shadowBlur = 14; c.shadowOffsetY = 4; c.fill(path);
     c.shadowColor = rgba(edge, 0.7); c.shadowBlur = 8; c.shadowOffsetY = 0; c.strokeStyle = edge; c.lineWidth = 1.5; c.globalAlpha *= 0.9; c.stroke(path);
@@ -102,18 +126,18 @@
 
   // A pixel button like the drawings' chips (ink.js): filled is teal with dark ink, otherwise dark glass with a teal
   // edge and light ink. focus adds a bright ring, so the keyboard's choice shows; down presses it into its shadow.
-  const CHIP_F = `700 11px ${MONO}`, INK_DARK = '#032722';
+  const CHIP_F = `700 11px ${MONO}`, INK_DARK = '#030812';
   const mix = (a, b, k) => `rgb(${hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * k)).join(',')})`;
   const chipW = (label) => Math.round(textW(label, CHIP_F) + 22);
   function chip(c, x, y, w, h, label, o = {}) {
     c.save();
-    if (o.focus) { c.strokeStyle = HOT; c.lineWidth = 2; c.stroke(steppedPath(x - 3.5, y - 3.5, w + 7, h + 9, 6)); }
+    if (o.focus) { c.strokeStyle = HOT; c.lineWidth = 2; c.stroke(rounded(x - 3.5, y - 3.5, w + 7, h + 9, 8)); }
     if (o.down) c.translate(0, 2);
-    c.fillStyle = o.filled ? mix(ACC, '#000000', 0.62) : 'rgba(0,0,0,0.45)'; c.fill(steppedPath(x, y + (o.down ? 1 : 3), w, h, 4));
-    const face = steppedPath(x, y, w, h, 4);
+    c.fillStyle = o.filled ? mix(ACC, '#000000', 0.62) : 'rgba(0,0,0,0.45)'; c.fill(rounded(x, y + (o.down ? 1 : 3), w, h, 7));
+    const face = rounded(x, y, w, h, 7);
     if (o.filled) {
       c.fillStyle = o.hover ? mix(ACC, '#ffffff', 0.3) : ACC; c.fill(face);
-      c.fillStyle = 'rgba(255,255,255,0.55)'; c.fillRect(x + 4, y + 1, w - 8, 1.5); c.fillStyle = 'rgba(3,39,34,0.25)'; c.fillRect(x + 4, y + h - 2.5, w - 8, 1.5);
+      c.fillStyle = 'rgba(255,255,255,0.55)'; c.fillRect(x + 4, y + 1, w - 8, 1.5); c.fillStyle = 'rgba(3,8,18,0.25)'; c.fillRect(x + 4, y + h - 2.5, w - 8, 1.5);
     } else {
       c.fillStyle = GLASS; c.fill(face);
       if (o.hover) { c.fillStyle = rgba(ACC, 0.16); c.fill(face); }

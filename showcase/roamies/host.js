@@ -27,24 +27,26 @@
   };
   window.__roamieBuddy = (m) => { Roamie.wake?.(); Roamie.buddy.onEvent?.(m); };
   // handsBusy: Roamies is acting in another app (it may take the real cursor), so clicks always go through.
-  let hot = null, cursor = null, handsBusy = false;
+  let hot = null, cursor = null, handsBusy = false, handsAt = null, desktopControls = null;
   // A pinned Roamie: the request last applied, so a screen size or scale change puts it back on the right corner.
   let pinAsk = null;
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
   const LINUX = !!window.ROAMIE_LINUX;
   const setHot = (h) => { if (!LINUX && h !== hot) { hot = h; invoke('set_hot', { hot: h }).catch(() => { hot = null; }); } };
+  // While Griffin acts in another app, only his Stop button takes clicks.
+  const takes = (on, x, y) => !Roamie.game && !!((on && !handsBusy) || desktopControls?.hit(x, y));
   window.__roamiePtr = (x, y, t) => {
     if (!window.Roamie?.ptr) return;
     cursor = [x, y];
     Roamie.ink?.ptr(x, y);
     Roamie.askBar?.ptr(x, y);
     const h = Roamie.ptr(x, y, t);
-    setHot(h && !handsBusy && !Roamie.game);
+    setHot(takes(h, x, y));
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
-  if (!LINUX) setInterval(() => { if (cursor && window.Roamie?.ptr) setHot(Roamie.ptr(cursor[0], cursor[1]) && !handsBusy && !Roamie.game); }, 120);
+  if (!LINUX) setInterval(() => { if (cursor && window.Roamie?.ptr) setHot(takes(Roamie.ptr(cursor[0], cursor[1]), ...cursor)); }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
   window.__roamieGame = (on) => { if (!window.Roamie) return; Roamie.game = !!on; if (on) setHot(false); };
@@ -58,14 +60,16 @@
       if (!window.Roamie?.hitTest) return;
       // Acting in another app: let every click through (the pet can sit where the click lands).
       if (handsBusy) {
-        if (sent !== '') {
-          sent = ''; sentAt = performance.now();
-          invoke('set_hit_rects', { rects: [] }).catch(() => { sent = null; });
+        const rects = (desktopControls?.rects() ?? []).flatMap((r) => r.map(Math.round)), key = rects.join(',');
+        if (sent !== key) {
+          sent = key; sentAt = performance.now();
+          invoke('set_hit_rects', { rects }).catch(() => { sent = null; });
         }
         return;
       }
       const rects = [];
       const grown = (r) => rects.push(Math.floor(r[0]) - 8, Math.floor(r[1]) - 8, Math.ceil(r[2]) + 16, Math.ceil(r[3]) + 16);
+      for (const r of desktopControls?.rects() ?? []) rects.push(...r.map(Math.round));
       for (const r of Roamie.inkRects?.() ?? []) grown(r);
       const card = Roamie.panelRect?.();
       if (card) grown(card);
@@ -159,7 +163,7 @@
       ? N().prompt(question, choices, (i) => finishAsk(i === 0 ? 'yes' : null))
       : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : null) });
     ask = { id: m.id, h, choices, sel: -1, label: null };
-    if (choices) { ask.label = field.getAttribute('aria-label'); field.setAttribute('aria-label', `${question} Press Y to allow or N to decline.`); }
+    if (choices) { ask.label = field.getAttribute('aria-label'); field.setAttribute('aria-label', `${question} Press Y to accept or N to deny.`); }
     focusField();
   };
   // The bubble draws the caret where the field has it, so moving back to fix a word shows where typing goes.
@@ -213,6 +217,12 @@
   // One place per setting: in notch mode everything (state and replies) is in the capsule.
   const capR = notchOn;
   const N = () => Roamie.notch;
+  desktopControls = window.createGriffinDesktopControls?.({
+    agent: getAgent,
+    state: () => ({ listening: hearing, working: responding, controlling: handsBusy, target: handsAt, cursor, capsule: !!Roamie.notch?.active }),
+    send,
+    onStop: () => { dropAutoListen(); Roamie.voiceOut?.stop(); },
+  });
   // With the capsule on, a Roamie still out by the cursor from before goes, so the two never show together (#165).
   const sendRoamieAway = () => { const a = getAgent(); if (a?.visible && !responding) a.hide(); };
   if (Roamie.notch) Roamie.notch._busy = () => responding;
@@ -462,7 +472,7 @@
       listen = a?.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' }) ?? null;
     // In a live conversation (Roamie.live) what they say isn't written out: it's a conversation, not dictation.
     } else if (m.type === 'partial') { if (!Roamie.live) { listen?.set(m.text); if (notchOn()) N().heard(m.text); } }
-    else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
+    else if (m.type === 'level') { desktopControls?.level(m.v); listen?.level(m.v); if (notchOn()) N().level(m.v); }
     else if (m.type === 'state' && m.state === 'processing') listen?.processing();
     else if (m.type === 'final') {
       heardText = true;
@@ -495,6 +505,7 @@
 
   window.__roamieMoved = () => {
     dropAutoListen();
+    desktopControls?.close();
     const a = getAgent();
     if (ask) finishAsk(null);
     endTalk(); listen?.close(); listen = null;
@@ -541,6 +552,7 @@
       if (Roamie.notch) { Roamie.notch.name = NAME; Roamie.notch.look = m.look; }
       return;
     }
+    if (m.kind === 'app_focus') { desktopControls?.focus(!!m.on); return; }
     if (m.kind === 'avatar_pin') { pinAt(m); return; }
     if (m.kind === 'agents') {
       // A launch flies out of the visible Roamie (or from the cursor); the hatch, when there is one, wins.
@@ -555,9 +567,9 @@
       if (m.step) {
         const [x, y, w, h] = m.step.bounds, o = Roamie.origin ?? { x: 0, y: 0 }, px = x + w / 2 - o.x, py = y + h / 2 - o.y;
         // A spot on another display isn't this overlay's to show.
-        if (px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight) { hand?.begin(); hand?.at(px, py, { tap: !m.step.hover }); }
+        if (px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight) { handsAt = [px, py]; hand?.begin(); hand?.at(px, py, { tap: !m.step.hover }); }
       } else if (m.borrow) hand?.begin();
-      else { handsBusy = !!m.on; if (handsBusy) setHot(false); else hand?.end(); }
+      else { handsBusy = !!m.on; if (!handsBusy) { handsAt = null; hand?.end(); } else if (!cursor || !desktopControls?.hit(...cursor)) setHot(false); }
       return;
     }
     // Launch (and the relaunch after an update): the capsule says hi when it's on, else the Roamie waves by the cursor.
@@ -577,11 +589,12 @@
       }
       const a = getAgent();
       if (!a) { if (!m.show && (responding || Roamie.voiceOut?.playing())) { send({ type: 'menu', id: 'stop', via: 'hide' }); Roamie.voiceOut?.stop(); } return; }
-      if (m.show || !a.visible) { if (a.show({ summoned: true }) && Roamie.emotes !== false) a.act('wave'); Roamie.agentHome?.show?.(); }
+      if (m.show || !a.visible) { desktopControls?.rest(true); if (a.show({ summoned: true }) && Roamie.emotes !== false) a.act('wave'); Roamie.agentHome?.show?.(); }
       else {
         // Sent away mid-answer: it stops talking too, like Esc (#108).
         if (responding || Roamie.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'hide' }); Roamie.voiceOut?.stop(); }
         a.hide();
+        desktopControls?.rest(false); // the sphere goes with it, until the next summon
         // The agents' corner is part of the same summon: it leaves too, and comes back with the next one.
         Roamie.agentHome?.hide?.();
       }

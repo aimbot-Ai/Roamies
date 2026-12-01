@@ -1,0 +1,57 @@
+#griffin-desktop-controls, #griffin-crosshair { position: fixed; top: 0; left: 0; z-index: 12; }
+#griffin-desktop-controls[hidden], #griffin-float-menu[hidden], #griffin-crosshair[hidden] { display: none; }
+#griffin-orb {
+  display: grid; place-items: center; cursor: pointer;
+  position: absolute; left: -25px; top: -25px; width: 50px; height: 50px;
+  padding: 0; border: 0; border-radius: 50%; background: transparent;
+}
+/* desktop.html pins every canvas for the stage: not this one. */
+#griffin-orb canvas { position: absolute; left: -5px; top: -5px; width: 60px; height: 60px; pointer-events: none; transform: none; will-change: auto; }
+#griffin-desktop-controls.moving #griffin-orb { cursor: grabbing; }
+#griffin-orb:focus-visible, #griffin-float-menu button:focus-visible { outline: 2px solid #72e6ff; outline-offset: 2px; }
+#griffin-state {
+  position: absolute; left: 0; top: 28px; transform: translateX(-50%); display: flex; gap: 6px; align-items: center;
+  padding: 3px 4px 3px 9px; border: 1px solid #389cff70; border-radius: 999px;
+  background: #030812ee; color: #d6f7ff; font: 600 11px "Segoe UI", system-ui, sans-serif; white-space: nowrap;
+}
+#griffin-state[hidden], #griffin-stop[hidden] { display: none; }
+#griffin-state span { padding-right: 5px; }
+#griffin-stop {
+  padding: 2px 9px; border: 1px solid #72e6ff; border-radius: 999px; cursor: pointer;
+  background: #0ecced; color: #030812; font: inherit;
+}
+#griffin-stop:focus-visible { outline: 2px solid #d6f7ff; outline-offset: 2px; }
+.menu-right #griffin-state { left: -25px; transform: none; }
+.menu-left #griffin-state { left: auto; right: -25px; transform: none; }
+.menu-up #griffin-state { top: auto; bottom: 28px; }
+#griffin-float-menu {
+  position: absolute; top: -19px; left: 25px; width: 195px; box-sizing: border-box;
+  padding: 6px; border: 1px solid #389cff75; border-radius: 13px;
+  background: linear-gradient(142deg, #0c2340f7, #030812f8 66%);
+  box-shadow: 0 10px 32px #0009; color: #d6f7ff; font: 13px/1.35 "Segoe UI", system-ui, sans-serif;
+}
+.menu-left #griffin-float-menu { left: auto; right: 25px; }
+.menu-up #griffin-float-menu { top: auto; bottom: -19px; }
+#griffin-float-menu button {
+  display: block; width: 100%; text-align: start; cursor: pointer;
+  padding: 6px 9px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: inherit; font: inherit;
+}
+#griffin-float-menu button:hover, #griffin-float-menu button[aria-pressed="true"] { background: #102e4e; color: #72e6ff; border-color: #389cff60; }
+#griffin-float-menu button:disabled { opacity: .57; }
+#griffin-menu-note { margin: 0; padding: 6px 9px; color: #d6f7ff; font-size: 12px; }
+#griffin-menu-note:empty { display: none; }
+#griffin-crosshair { pointer-events: none; color: #0ecced; filter: drop-shadow(0 0 2px #030812) drop-shadow(0 0 4px #0ecced70); }
+#griffin-crosshair::before {
+  content: ""; display: block; position: absolute; left: -12px; top: -12px; width: 24px; height: 24px;
+  background:
+    linear-gradient(currentColor, currentColor) center top / 2px 8px,
+    linear-gradient(currentColor, currentColor) center bottom / 2px 8px,
+    linear-gradient(currentColor, currentColor) left center / 8px 2px,
+    linear-gradient(currentColor, currentColor) right center / 8px 2px;
+  background-repeat: no-repeat;
+}
+#griffin-crosshair::after {
+  content: ""; display: block; position: absolute; left: -2px; top: -2px; width: 4px; height: 4px;
+  border-radius: 50%; background: #d6f7ff;
+}

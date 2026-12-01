@@ -2094,6 +2094,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
             }
         }
         Some("panel_show") => show_panel(app, None, false),
+        Some("open_griffin") => show_workspace(app),
         Some("diagnostics") => {
             let app = app.clone();
             thread::spawn(move || to_sidecar(&app, &diagnostics(&app)));
@@ -2252,6 +2253,16 @@ fn main() {
                     api.prevent_close();
                     let _ = window.hide();
                     set_dock(window.app_handle(), ONBOARDING.load(Ordering::Relaxed));
+                }
+            }
+            // The desktop sphere is for working outside Griffin's own windows.
+            if let tauri::WindowEvent::Focused(on) = event {
+                let own = [WORKSPACE_LABEL, PANEL_LABEL, ONBOARDING_LABEL];
+                if own.contains(&window.label()) {
+                    let app = window.app_handle();
+                    let on = *on || own.iter().filter(|label| **label != window.label())
+                        .any(|label| app.get_webview_window(label).is_some_and(|w| w.is_focused().unwrap_or(false)));
+                    to_overlays(app, &json!({ "kind": "app_focus", "on": on }));
                 }
             }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {

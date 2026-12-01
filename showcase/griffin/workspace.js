@@ -8,6 +8,7 @@ const views = [...document.querySelectorAll('[data-view]')];
 const regionNames = new Map(regions.map(({ id, name }) => [id, name]));
 const approvals = new Map();
 const activity = new Map();
+let privacy = {};
 let view = 'neural', turnId = null, activeTurn = null, listening = false;
 let searchRevision = 0, projectRevision = 0, modeRevision = 0;
 
@@ -194,10 +195,9 @@ function updateActivity() {
     ? `${regionNames.get(last.regionId)} · ${last.capability.replaceAll('_', ' ')}`
     : 'Central Core · Idle';
   $('ears').hidden = !listening;
-  const control = live.some((event) => event.capability === 'motor' && event.phase === 'start');
-  $('eyes').hidden = !live.some((event) => event.capability === 'vision' && event.phase === 'start');
-  $('control').hidden = !control;
-  $('stop').hidden = !control && !listening && !activeTurn && $('eyes').hidden;
+  $('eyes').hidden = !privacy.eyes;
+  $('control').hidden = !privacy.control;
+  $('stop').hidden = !privacy.control && !listening && !activeTurn && !privacy.eyes;
 }
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -226,6 +226,7 @@ window.addEventListener('griffin-app-message', ({ detail: message }) => {
     activity.clear();
     activeTurn = message.activeTurn ?? null;
     listening = message.state?.listening === true;
+    privacy = message.state?.privacy ?? {};
     $('submit').disabled = !!activeTurn;
     if (turnId && activeTurn?.turnId === turnId) $('reply').textContent = activeTurn.text ?? '';
     approvals.clear();
@@ -251,6 +252,7 @@ window.addEventListener('griffin-app-message', ({ detail: message }) => {
   }
   if (message.type !== 'app_event') return;
   const { kind, payload } = message;
+  if (kind === 'privacy.changed') privacy = payload;
   if (kind === 'voice.listening') listening = payload.listening;
   if (kind === 'mode.changed') syncMode();
   if (kind === 'projects.changed' && view === 'projects') listProjects();
