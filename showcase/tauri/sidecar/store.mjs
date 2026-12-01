@@ -42,7 +42,7 @@ export function writeJson(file, data, { backup = false, afterWrite, strict = fal
 }
 
 /** Resolves once every write queued so far has landed (or failed), so quitting never cuts one off. */
-export const flushWrites = () => Promise.all([...chains.values()]);
+export const flushWrites = async () => { await sessionWork; await Promise.all([...chains.values()]); };
 
 /** Reads JSON; missing → null. Unparseable → moved aside, then the .bak is tried. */
 export function readJson(file, { backup = false } = {}) {
@@ -84,28 +84,74 @@ export async function loadLatestSession() {
   return null;
 }
 
-export const saveSession = (s) => (s?.messages.length ? writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: sessionsChanged }) : Promise.resolve());
+let sessionWork = Promise.resolve();
+function withSessions(run) {
+  const next = sessionWork.then(run);
+  sessionWork = next.catch(() => {});
+  return next;
+}
 
-/** Keeps the newest sessions. Only touches files this module names, in this folder. */
-export async function pruneSessions() {
-  let names;
-  try { names = (await fs.readdir(SESSIONS)).filter((n) => SESSION_FILE.test(n)).sort(); } catch { return; }
-  const drop = names.slice(0, Math.max(0, names.length - KEEP_SESSIONS));
-  if (!drop.length) return;
-  console.error(`[store] pruning ${drop.length} old session(s), keeping ${KEEP_SESSIONS}`);
-  for (const n of drop) {
-    await fs.unlink(path.join(SESSIONS, n)).then(sessionsChanged, () => {});
-    await fs.unlink(path.join(SESSIONS, n.replace(/\.json$/, '.folded.jsonl'))).catch(() => {});
-  }
+export const saveSession = (s) => (s?.messages.length ? withSessions(() =>
+  writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: sessionsChanged })) : Promise.resolve());
+
+const ARCHIVE = path.join(SESSIONS, 'archive');
+const foldedName = (name) => name.replace(/\.json$/, '.folded.jsonl');
+const missing = (error) => { if (error.code !== 'ENOENT') throw error; };
+const remove = (file) => fs.unlink(file).catch(missing);
+
+/** Publish each archive by renaming its session after the folded copy is ready. */
+export function pruneSessions({ activeSessions } = {}) {
+  const configured = Number(process.env.GRIFFIN_ACTIVE_SESSIONS || KEEP_SESSIONS);
+  const limit = activeSessions ?? configured;
+  const keep = Number.isSafeInteger(limit) && limit > 0 ? limit : KEEP_SESSIONS;
+  return withSessions(async () => {
+    const names = (await fs.readdir(SESSIONS).catch((error) => { missing(error); return []; }))
+      .filter((name) => SESSION_FILE.test(name)).sort();
+    const older = names.slice(0, Math.max(0, names.length - keep));
+    if (!older.length) return;
+    await fs.mkdir(ARCHIVE, { recursive: true, mode: 0o700 });
+    for (const name of older) {
+      const dest = await fs.mkdtemp(path.join(ARCHIVE, `${name.slice(0, -5)}-`));
+      const folded = path.join(SESSIONS, foldedName(name));
+      try {
+        await fs.copyFile(folded, path.join(dest, foldedName(name))).catch(missing);
+        await fs.rename(path.join(SESSIONS, name), path.join(dest, name));
+      } catch (error) {
+        await remove(path.join(dest, foldedName(name)));
+        await fs.rmdir(dest);
+        throw error;
+      }
+      try { await remove(folded); }
+      finally { sessionsChanged(); }
+    }
+  }).catch((error) => console.error('[store] session archival failed', error));
+}
+
+/** Explicit deletion removes every copy of the session and its folded turns. */
+export function deleteSession(id) {
+  const name = `${id}.json`;
+  if (!SESSION_FILE.test(name)) return Promise.resolve();
+  return withSessions(async () => {
+    const entries = await fs.readdir(ARCHIVE, { withFileTypes: true }).catch((error) => { missing(error); return []; });
+    try {
+      for (const dir of [SESSIONS, ...entries.filter((entry) => entry.isDirectory() && entry.name.startsWith(`${id}-`))
+        .map((entry) => path.join(ARCHIVE, entry.name))]) {
+        await remove(path.join(dir, name));
+        await remove(path.join(dir, foldedName(name)));
+      }
+    } finally { sessionsChanged(); }
+  });
 }
 
 /** Keeps the raw turns a summary replaced, on this computer only, next to their session. */
-export async function archiveFolded(id, messages) {
-  if (!messages.length || !/^\d{8}-\d{6}-[a-z0-9]{6}$/.test(id)) return;
-  await fs.mkdir(SESSIONS, { recursive: true, mode: 0o700 });
-  const at = Date.now();
-  await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
-  sessionsChanged();
+export function archiveFolded(id, messages) {
+  if (!messages.length || !SESSION_FILE.test(`${id}.json`)) return Promise.resolve();
+  return withSessions(async () => {
+    await fs.mkdir(SESSIONS, { recursive: true, mode: 0o700 });
+    const at = Date.now();
+    await fs.appendFile(path.join(SESSIONS, `${id}.folded.jsonl`), messages.map((m) => JSON.stringify({ at, ...m })).join('\n') + '\n', { mode: 0o600 });
+    sessionsChanged();
+  });
 }
 
 // Screenshots stay in memory for the current turn only: never written to disk. The marker says the

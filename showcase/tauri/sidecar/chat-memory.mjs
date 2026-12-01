@@ -18,7 +18,19 @@ const visible = (message) => {
 };
 
 export async function loadChatSessions(dataDir) {
-  const dir = path.join(dataDir, 'sessions');
+  const active = path.join(dataDir, 'sessions');
+  const archive = path.join(active, 'archive');
+  const sessions = await readSessions(active);
+  let entries;
+  try { entries = await fs.readdir(archive, { withFileTypes: true }); }
+  catch (error) { if (error.code === 'ENOENT') return sessions; throw error; }
+  for (const entry of entries) {
+    if (entry.isDirectory()) sessions.push(...await readSessions(path.join(archive, entry.name)));
+  }
+  return sessions;
+}
+
+async function readSessions(dir) {
   let entries;
   try { entries = await fs.readdir(dir, { withFileTypes: true }); }
   catch (error) { if (error.code === 'ENOENT') return []; throw error; }
@@ -102,47 +114,60 @@ function buildNodes(sessions) {
     }
   }
   nodes.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
-  return nodes.slice(0, MAX_NODES);
+  return nodes;
 }
 
-export function createChatMemory(load) {
+export function createChatMemory(load, { activeNodes = Number(process.env.GRIFFIN_ACTIVE_NODES || MAX_NODES) } = {}) {
+  const hotLimit = Number.isSafeInteger(activeNodes) && activeNodes > 0 ? activeNodes : MAX_NODES;
   let revision = 0, current;
   const invalidate = () => { revision++; current = null; };
   async function index() {
     const rev = revision;
     current ??= Promise.resolve().then(load).then((sessions) => {
-      const nodes = new Map(buildNodes(sessions).map((node) => [node.id, node]));
-      for (const node of nodes.values()) node.connections = node.connections.filter(({ nodeId }) => nodes.has(nodeId));
-      return nodes;
+      const nodes = buildNodes(sessions);
+      const hot = new Map(nodes.slice(0, hotLimit).map((node) => [node.id, node]));
+      const searchable = new Map(nodes.map(({ turns, ...summary }) => [
+        summary.id, { summary, text: turns.map((turn) => turn.text).join('\n').toLowerCase() },
+      ]));
+      return { hot, searchable };
     });
     const pending = current;
-    let nodes;
-    try { nodes = await pending; } catch (error) { if (current === pending) current = null; throw error; }
-    return rev === revision ? { nodes, rev } : index();
+    let data;
+    try { data = await pending; } catch (error) { if (current === pending) current = null; throw error; }
+    return rev === revision ? { ...data, rev } : index();
   }
   async function search({ query, from, to, cursor }) {
     const words = typeof query === 'string' ? termsOf(query.slice(0, 240)) : [];
     if (!words.length) return { items: [] };
-    const { nodes, rev } = await index();
+    const { searchable, rev } = await index();
     const token = hash([rev, words, from, to]);
     const offset = cursor == null ? 0 : Number(String(cursor).split('.')[1]);
     if (!Number.isSafeInteger(offset) || offset < 0 || (cursor != null && cursor !== `${token}.${offset}`)) {
       return { items: [], errorCode: 'stale_cursor' };
     }
     const matches = [];
-    for (const node of nodes.values()) {
+    for (const { summary: node, text } of searchable.values()) {
       if (epochMs(from) != null && (node.startedAt ?? -1) < from) continue;
       if (epochMs(to) != null && (node.startedAt ?? Infinity) > to) continue;
-      const title = node.title.toLowerCase(), text = node.turns.map((turn) => turn.text).join('\n').toLowerCase();
+      const title = node.title.toLowerCase();
       if (!words.every((word) => text.includes(word))) continue;
       matches.push({ node, score: words.reduce((score, word) => score + (title.includes(word) ? 3 : 1), 0) });
     }
     matches.sort((a, b) => b.score - a.score || (b.node.updatedAt ?? 0) - (a.node.updatedAt ?? 0) || a.node.id.localeCompare(b.node.id));
     return {
-      items: matches.slice(offset, offset + PAGE_SIZE).map(({ node: { turns, ...summary } }) => summary),
+      items: matches.slice(offset, offset + PAGE_SIZE).map(({ node }) => node),
       ...(offset + PAGE_SIZE < matches.length ? { nextCursor: `${token}.${offset + PAGE_SIZE}` } : {}),
     };
   }
-  async function get(id) { return (await index()).nodes.get(id) ?? null; }
+  async function get(id) {
+    const { hot, searchable, rev } = await index();
+    if (hot.has(id)) return hot.get(id);
+    const row = searchable.get(id);
+    if (!row) return null;
+    const sessionId = row.summary.contextRefs[0].id;
+    const sessions = await load();
+    if (rev !== revision) return get(id);
+    return buildNodes(sessions.filter((session) => session.id === sessionId)).find((node) => node.id === id) ?? null;
+  }
   return { search, get, invalidate };
 }
