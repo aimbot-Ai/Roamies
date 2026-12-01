@@ -26,7 +26,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   addFact, capturePinpoint, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold, searchMemory,
-  touchFacts, forDisk, forProvider, loadLatestSession, loadSession, newSession, updateSession, onSessionChange, onMemoryWrite, openCommitments, pinpointIdsFor, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
+  touchFacts, forDisk, forProvider, configureProjects, onProjectChange, runProject, loadLatestSession, loadSession, newSession, updateSession, onSessionChange, onMemoryWrite, openCommitments, pinpointIdsFor, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
@@ -63,6 +63,7 @@ import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents, publishCoreEvent } from './app-events.mjs';
 import { coreActivity, toolActivity } from './cognitive-activity.mjs';
 import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
+import { createProjectIpc } from './project-ipc.mjs';
 import { createModeControl, createModeOptions, toolsFor } from './modes.mjs';
 import { createPlayback } from './playback.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
@@ -1027,6 +1028,12 @@ const resumed = loadLatestSession().then((s) => { if (s && !session) session = s
 const openSession = (id) => (id == null ? session : [session, beforeIntro].find((s) => s?.id === id));
 const modes = createModeControl({
   live: openSession, stored: loadSession, save: saveSession, update: updateSession, publish: appEvents.publish,
+});
+configureProjects({ limits: () => config.projects, openSession });
+onProjectChange((change) => appEvents.publish('projects.changed', change));
+const onProjectRequest = createProjectIpc({
+  run: async (...request) => { await resumed; return runProject(...request); },
+  send: appEvents.send, onError: (e) => console.error('projects', e),
 });
 const modeOptions = createModeOptions({ read: () => config.modes });
 let turnMode = null;
@@ -3290,6 +3297,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return modes.set(m.sessionId, m.mode);
     }).then(reply, () => reply({ errorCode: 'write_failed' }));
   }
+  else if (onProjectRequest(m)) { /* answered there */ }
   else if (m.type === 'neural_search' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     const reply = (result) => appEvents.send(m.source, { type: 'neural_search_result', requestId: m.requestId, ...result });
     const options = m.search && typeof m.search === 'object' && !Array.isArray(m.search) ? m.search : {};

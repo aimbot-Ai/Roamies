@@ -3,11 +3,12 @@
 // and a file that fails to parse is kept aside as *.corrupt-<time> instead of being overwritten.
 import { dataPaths, roamiesDir } from './datadir.mjs';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createPinpointStore, createPlacement, migrateAnchors, provisionalPinpointExtractor } from './pinpoints.mjs';
 import { mapPly } from './ply-region-map.mjs';
+import { createProjectStore, projectFile } from './projects.mjs';
 import { createUnifiedSearch, memorySearchRows } from './unified-search.mjs';
 import { DEFAULT_MODE } from './modes.mjs';
 import { annotatePinpoints, provisionalRelationshipProvider as relationshipProvider } from './relationship-provider.mjs';
@@ -17,6 +18,7 @@ export const roamiesRoot = () => roamiesDir();
 export const DIR = dataPaths().dir;
 const SESSIONS = path.join(DIR, 'sessions');
 const MEMORY = path.join(DIR, 'memory.json');
+const PROJECTS = path.join(DIR, 'projects.json');
 const SESSION_FILE = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
 const KEEP_SESSIONS = 60;
 const sessionListeners = new Set();
@@ -69,6 +71,15 @@ export function readJson(file, { backup = false } = {}) {
   function safeBak(f) {
     try { return tryRead(`${f}.bak`); } catch { return null; }
   }
+}
+
+/** Keeps a file whose contents make no sense beside where it was (copy: and leaves it there too, copied once). */
+function setAside(file, { copy = false } = {}) {
+  try {
+    if (!copy) return renameSync(file, `${file}.corrupt-${Date.now()}`);
+    const from = existsSync(file) ? file : `${file}.bak`;
+    copyFileSync(from, `${file}.corrupt-${Math.round(statSync(from).mtimeMs)}`, constants.COPYFILE_EXCL);
+  } catch { /* already kept, or gone */ }
 }
 
 // ---------- sessions ----------
@@ -824,6 +835,23 @@ export async function correctFact(id, text, { explicit = false, ...metadata } = 
   memoryWritten(pinpointIdsFor({ factIds: [id] }));
   return factView(fact);
 }
+
+// ---------- projects (projects.mjs) ----------
+
+let projectHooks = {};
+const projectListeners = new Set();
+/** limits(): overrides for projects.mjs projectDefaults. openSession(id): a session the app holds that may not be on disk yet. */
+export function configureProjects(hooks) { projectHooks = { ...projectHooks, ...hooks }; }
+export function onProjectChange(listener) { projectListeners.add(listener); return () => projectListeners.delete(listener); }
+const sessionExists = async (id) => !deletedSessions.has(id) && (projectHooks.openSession?.(id) != null || (await loadSession(id)) != null);
+const projects = createProjectStore({
+  ...projectFile(PROJECTS, { readJson, writeJson, setAside }),
+  limits: () => projectHooks.limits?.(),
+  check: async (type, { sessionId, pinpointId }) => (type === 'session' ? sessionExists(sessionId)
+    : type !== 'decision' || loadMemory().pinpoints.some(({ id, kind }) => id === pinpointId && kind === 'decision')),
+  changed: (change) => { for (const listener of projectListeners) listener(change); },
+});
+export const runProject = projects.run;
 
 // Picks which facts go into the prompt: the newest few always, then the ones that share words with
 // what's being talked about, then the most recently used. Keeps the prompt small as memory grows.

@@ -6,6 +6,7 @@ const pinpointPattern = new RegExp(`^pp_(?:[0-7][0-9A-HJKMNP-TV-Z]{25}|${uuid})$
 const agentPattern = /^a[0-9a-z]{1,3}$/;
 const phases = new Set(['start', 'progress', 'end']);
 const validId = (id, re) => typeof id === 'string' && re.test(id);
+export const isPinpointId = (id) => validId(id, pinpointPattern);
 
 export function validateActivity(event) {
   if (!event || typeof event !== 'object') return null;
@@ -16,7 +17,7 @@ export function validateActivity(event) {
       (agentId !== undefined && !validId(agentId, agentPattern)) ||
       (intensity !== undefined && (!Number.isFinite(intensity) || intensity < 0 || intensity > 1)) ||
       (pinpointIds !== undefined && (!Array.isArray(pinpointIds) || pinpointIds.length > 100 ||
-        !Array.from(pinpointIds).every((id) => validId(id, pinpointPattern))))) return null;
+        !Array.from(pinpointIds).every(isPinpointId)))) return null;
   return { kind, regionId, capability, source, phase, at,
     ...(turnId !== undefined && { turnId }), ...(agentId !== undefined && { agentId }),
     ...(pinpointIds !== undefined && { pinpointIds: [...new Set(pinpointIds)] }),
