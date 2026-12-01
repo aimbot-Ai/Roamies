@@ -247,7 +247,7 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
  * config: { model() → what to run on, creds(model) → { apiKey, accountId }, allowActions(), image() → this request's
  * snap or null, open(path), reveal(path) }, safety: { checkRead, checkWrite, checkOpen } from safety.mjs, home.
  */
-export function createAgents({ fork, ui, approvals = null, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
+export function createAgents({ fork, ui, approvals = null, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, onTool = () => {}, now = () => Date.now() }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
   const agents = new Map(), procs = new Map();
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
@@ -388,7 +388,7 @@ export function createAgents({ fork, ui, approvals = null, config, root, userNam
     if (!m || typeof m !== 'object') return;
     p.beat = now();
     if (m.t === 'tick') p.event = now();
-    else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; update(a); }
+    else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; onTool(a.id, m.name); update(a); }
     else if (m.t === 'turn') {
       p.event = now(); a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
       if (a.turns > LIMITS.turns) stop(a.id, { state: 'failed', reason: `Used all its ${LIMITS.turns} turns` });

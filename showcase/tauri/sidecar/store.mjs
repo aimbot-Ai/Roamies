@@ -19,8 +19,10 @@ const MEMORY = path.join(DIR, 'memory.json');
 const SESSION_FILE = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
 const KEEP_SESSIONS = 60;
 const sessionListeners = new Set();
+const memoryWriteListeners = new Set();
 const deletedSessions = new Set();
 export function onSessionChange(listener) { sessionListeners.add(listener); return () => sessionListeners.delete(listener); }
+export function onMemoryWrite(listener) { memoryWriteListeners.add(listener); return () => memoryWriteListeners.delete(listener); }
 const sessionsChanged = (id) => Promise.all([...sessionListeners].map((listener) => listener(id)));
 
 const chains = new Map();
@@ -682,6 +684,17 @@ function pinpointGraph(pinpoints = pinpointStore.list(), facts = loadMemory().fa
 }
 export const listPinpoints = () => pinpointGraph().pinpoints;
 export const listPinpointRelationships = () => pinpointGraph().edges;
+export function pinpointIdsFor({ factIds = [], nodeIds = [] }) {
+  const facts = new Set(factIds), nodes = new Set(nodeIds);
+  return loadMemory().pinpoints.filter(({ sources }) =>
+    sources.some(({ factId, nodeId }) => (factId != null && facts.has(factId)) || (nodeId != null && nodes.has(nodeId)))).slice(0, 100).map(({ id }) => id);
+}
+
+function memoryWritten(ids) {
+  for (const listener of memoryWriteListeners) {
+    try { listener(ids); } catch { /* activity has no effect on persistence */ }
+  }
+}
 const neuralIndex = path.join(DIR, 'chat-search-v1', 'neural-memory.json');
 const neuralSearch = createUnifiedSearch({
   sources: () => memorySearchRows({ pinpoints: listPinpoints(), facts: listFacts(), place: placeFact }),
@@ -702,7 +715,10 @@ export async function capturePinpoint(input) {
     return fact ? listPinpoints().find(({ sources }) => sources.some(({ factId }) => factId === fact.id)) ?? null : null;
   }
   const record = pinpointStore.capture(input);
-  if (record) await saveMemory();
+  if (record) {
+    await saveMemory();
+    memoryWritten([record.id]);
+  }
   return record;
 }
 
@@ -721,6 +737,7 @@ export async function addFact(text, metadata = {}) {
     linkFact(same, metadata.source);
 if (metadata.explicit && !same.corrections?.count) pinpointStore.capture({ fact: same, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
     await saveMemory();
+    memoryWritten(pinpointIdsFor({ factIds: [same.id] }));
     return factView(same);
   }
   const f = { id: newId('f'), text: t, createdAt: now, updatedAt: now, ...meta };
@@ -734,6 +751,7 @@ if (metadata.explicit && !same.corrections?.count) pinpointStore.capture({ fact:
   }
   if (metadata.explicit) pinpointStore.capture({ fact: f, source: metadata.source, explicit: true, projectIds: metadata.projectIds });
   await saveMemory();
+  memoryWritten(pinpointIdsFor({ factIds: [f.id] }));
   return factView(f);
 }
 
@@ -763,6 +781,7 @@ export async function correctFact(id, text, { explicit = false, ...metadata } = 
     pinpointStore.removeSources(({ factId }) => factId === id);
   }
   await saveMemory();
+  memoryWritten(pinpointIdsFor({ factIds: [id] }));
   return factView(fact);
 }
 

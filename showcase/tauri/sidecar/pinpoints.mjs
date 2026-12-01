@@ -1,10 +1,21 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { redact } from './diagnostics.mjs';
 import { regionFor, registryVersion, regionSegmenterV1, skeleton } from './regions.mjs';
 
 const placementVersion = 1;
 const coordinateKey = ({ x, y, z }) => `${x},${y},${z}`;
 const seed = (key) => createHash('sha256').update(key).digest();
+const ulidAlphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function newPinpointId(at) {
+  const randomness = BigInt(`0x${randomBytes(10).toString('hex')}`);
+  let value = (BigInt(at) << 80n) | randomness;
+  let encoded = '';
+  for (let digit = 0; digit < 26; digit++) {
+    encoded = ulidAlphabet[Number(value & 31n)] + encoded;
+    value >>= 5n;
+  }
+  return `pp_${encoded}`;
+}
 
 export function createPlacement({ segmenter = regionSegmenterV1, pointMap } = {}) {
   const indices = new Map();
@@ -78,7 +89,7 @@ export function createPinpointStore({ records, extractor = provisionalPinpointEx
       Object.assign(existing, { title, content, updatedAt: at, sources: [source] });
       return structuredClone(existing);
     }
-    const id = `pp_${randomUUID()}`;
+    const id = newPinpointId(at);
     const record = {
       id, regionId, regionVersion: registryVersion, placementVersion, anchor: place(id, regionId, list),
       kind, title, content, sources: [source], relationships: [], provisional: extractor.provisional === true,

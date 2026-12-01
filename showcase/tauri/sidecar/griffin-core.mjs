@@ -93,7 +93,10 @@ export async function prepareCoreTurn(text, { chatMemory, webSearch, onEvent = (
     signal?.throwIfAborted();
     onEvent('history_unavailable', {});
   }
-  onEvent('lookup_finished', { facts: facts.length, excerpts: excerpts.length, coverage, needsWeb });
+  onEvent('lookup_finished', {
+    facts: facts.length, excerpts: excerpts.length, coverage, needsWeb,
+    factIds: facts.map(({ id }) => id), nodeIds: excerpts.map(({ nodeId }) => nodeId),
+  });
   let research = null, researchSources = [];
   if (needsWeb && webSearch) {
     onEvent('web_search', {});

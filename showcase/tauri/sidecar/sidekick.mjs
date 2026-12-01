@@ -26,7 +26,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   addFact, capturePinpoint, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold, searchMemory,
-  touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
+  touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, onMemoryWrite, openCommitments, pinpointIdsFor, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
 import { briefNote } from './brief.mjs';
@@ -61,6 +61,7 @@ import { applyCoreCorrection, coreResponseFilter, coreRules, formatCoreFact, pre
 import { createAttachments } from './attachments.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents, publishCoreEvent } from './app-events.mjs';
+import { coreActivity, toolActivity } from './cognitive-activity.mjs';
 import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
 import { createPlayback } from './playback.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
@@ -103,7 +104,15 @@ const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', s
 // Allow prompts: each is answered once, from whichever window gets there first. A question nobody answers counts as a
 // no after ten minutes, a background agent's after a day.
 const AGENT_ASK_TTL = 24 * 3600_000;
-const approvals = createApprovals({ publish: (kind, payload) => appEvents.publish(kind, payload) });
+const emitActivity = appEvents.backendActivity;
+onMemoryWrite((pinpointIds) => emitActivity({
+  regionId: 'temporal_lobe', capability: 'memory_write', phase: 'end', pinpointIds,
+}));
+const approvals = createApprovals({ publish: (kind, payload) => {
+  appEvents.publish(kind, payload);
+  emitActivity({ regionId: 'central_core', capability: 'permission',
+    phase: kind === 'approval.opened' ? 'start' : 'end' });
+} });
 const askSummary = (text) => { const t = redact(String(text ?? '')).replace(/\s+/g, ' ').trim(); return t.length > 1000 ? `${t.slice(0, 999)}…` : t; };
 // Mic and voice levels (0 to 1), to every window. The voice's come from the one window that plays it.
 const meters = createMeters({ emit: appEvents.broadcast });
@@ -767,6 +776,7 @@ const agents = createAgents({
   fork, ui, root: agentsRoot(), userName,
   approvals: { open: (ask, done) => approvals.open({ ...ask, summary: askSummary(ask.summary) }, done, AGENT_ASK_TTL), resolve: approvals.resolve },
   runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
+  onTool: (agentId, name) => toolActivity(emitActivity, name, 'progress', { agentId }),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
@@ -1641,14 +1651,27 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   else if (voice) playback.begin(turnId, voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
   let stalled = false, watch = null, learnAfter = false, rated = false, learn = null;
-  let correctionNeedsClarification = false;
+  let correctionNeedsClarification = false, lookingUpMemory = false, searchingWeb = false;
+  const activityTurn = turnId ?? undefined; // a turn without an id still shows its activity
+  const activityTools = new Map();
+  const turnActivity = (regionId, capability, phase, details) =>
+    emitActivity({ regionId, capability, phase, turnId: activityTurn, ...details });
   const onCoreEvent = (event, details) => {
+    if (event === 'lookup_started') lookingUpMemory = true;
+    if (event === 'lookup_finished') lookingUpMemory = false;
+    if (event === 'web_search') searchingWeb = true;
+    if (event === 'web_search_failed') searchingWeb = false;
+    coreActivity(emitActivity, event, {
+      turnId: activityTurn,
+      ...(event === 'lookup_finished' && { pinpointIds: pinpointIdsFor(details) }),
+    });
     if (event === 'correction_needs_clarification') correctionNeedsClarification = true;
     publishCoreEvent((kind, payload) => {
       logLine('griffin_core', { event, turnId, ...payload });
       appEvents.publish(kind, payload, turnId);
     }, event, details, turnId);
   };
+  turnActivity('frontal_lobe', 'thinking', 'start');
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -1683,7 +1706,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
-    frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow());
+    turnActivity('parietal_lobe', 'spatial_layout', 'start');
+    try { frontNow = await frontWithin(soon && Date.now() - soon.at < 8000 ? soon.p : whereNow()); }
+    finally { turnActivity('parietal_lobe', 'spatial_layout', 'end'); }
+    if (image || files.some(({ part }) => part?.type === 'image')) turnActivity('occipital_lobe', 'vision', 'progress');
     // The first spoken request of the day carries the morning briefing (brief.mjs).
     const brief = intro ? null : briefNote({ on: !!config.morningBrief, lastDay: config.briefDay, byVoice, todoist: !!config.briefTodoist, canRead: HANDS_OK, name: userName });
     if (brief) { config.briefDay = brief.day; saveConfig(); logLine('brief', { todoist: !!config.briefTodoist && HANDS_OK }); }
@@ -1730,12 +1756,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const responseFacts = pickFacts(turnWords || text);
     let responseSources = [];
     if (turnWords && !agentish) {
+      turnActivity('central_core', 'core_rule', 'progress');
       const web = tools.find(({ name }) => name === 'web_search');
       const research = await prepareCoreTurn(turnWords, {
         chatMemory, facts: responseFacts, onEvent: onCoreEvent, signal: ctl.signal, hasAttachment: !!image || files.length > 0,
         webSearch: web && config.provider === 'qwen' && qwen.mode === 'live'
           ? (args, signal) => web.execute(args, { signal }) : undefined,
       });
+      if (searchingWeb) { searchingWeb = false; coreActivity(emitActivity, 'web_search_finished', { turnId: activityTurn }); }
       coreContext = research.context;
       responseSources = research.researchSources ?? [];
       if (correctionNeedsClarification) coreContext += ' Ask which saved fact the correction refers to before updating memory.';
@@ -1757,6 +1785,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     for await (const e of agentEvents(events)) {
       watch.event(e);
       if (e.type === 'text_delta') {
+        turnActivity('temporal_lobe', 'language', 'progress');
         addText(filter.push(echo.push(e.text)));
       }
       else if (e.type === 'turn_end') {
@@ -1775,7 +1804,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         use.calls++; use.in += u.inputTokens ?? 0; use.cacheRead += u.cacheRead ?? 0; use.cacheWrite += u.cacheWrite ?? 0; use.out += u.outputTokens ?? 0;
         if (process.env.ROAMIES_USAGE) console.error(`[usage] in=${u.inputTokens ?? '?'} cacheRead=${u.cacheRead ?? 0} cacheWrite=${u.cacheWrite ?? 0} out=${u.outputTokens ?? '?'}`);
       }
-      else if (e.type === 'thinking_delta') ui({ kind: 'agent', e: { type: 'thinking', text: e.text } });
+      else if (e.type === 'thinking_delta') {
+        turnActivity('frontal_lobe', 'thinking', 'progress');
+        ui({ kind: 'agent', e: { type: 'thinking', text: e.text } });
+      }
       // The opening line's last sentence waits for more text before it's spoken; a tool call starting means none is
       // coming, so say it now rather than once the call has fully streamed (a drawing can take 15 s on some models).
       else if (e.type === 'toolcall_delta') {
@@ -1793,10 +1825,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         noteTool(e.name);
         logLine('tool', { turn, id: e.toolCallId, name: e.name, args: redactArgs(e.name, e.args ?? {}) });
         toolNames.set(e.toolCallId, e.name);
+        activityTools.set(e.toolCallId, e.name);
+        toolActivity(emitActivity, e.name, 'start', { turnId: activityTurn });
         if (process.env.ROAMIES_USAGE) { toolT.set(e.toolCallId, Date.now()); console.error(`[tool] ${e.name} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`); }
         ui({ kind: 'agent', e: { type: 'tool', id: e.toolCallId, anim: anim(e.name, e.args ?? {}) } });
         if (activity.start(e.toolCallId, e.name, e.args ?? {})) panel();
       } else if (e.type === 'tool_call_end') {
+        toolActivity(emitActivity, activityTools.get(e.toolCallId), 'end', { turnId: activityTurn });
+        activityTools.delete(e.toolCallId);
         if (['web_search', 'web_fetch'].includes(toolNames.get(e.toolCallId)) && !e.isError) filter.addResearch(e.result);
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
@@ -1859,6 +1895,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
+    for (const name of activityTools.values()) toolActivity(emitActivity, name, 'end', { turnId: activityTurn });
+    if (lookingUpMemory) coreActivity(emitActivity, 'lookup_finished', { turnId: activityTurn, pinpointIds: [] });
+    if (searchingWeb) coreActivity(emitActivity, 'web_search_finished', { turnId: activityTurn });
+    turnActivity('frontal_lobe', 'thinking', 'end');
     coreContext = '';
     if (share) appEvents.publish('turn.finished', { outcome: stalled || lastFailed ? 'error' : controller.signal.aborted ? 'cancelled' : 'ok' }, turnId);
     busy = false; turnVoice = null; turnImage = null;
@@ -2654,7 +2694,13 @@ const PRIVACY = { microphone: 'Privacy_Microphone', speech: 'Privacy_SpeechRecog
 let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
 function onVoice(m) {
-  if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
+  if (m.type === 'voice_state') {
+    const wasBusy = voiceBusy;
+    voiceBusy = m.state === 'listening' || m.state === 'processing';
+    if (voiceBusy || wasBusy) emitActivity({ regionId: 'temporal_lobe', capability: 'auditory',
+      phase: !voiceBusy ? 'end' : wasBusy ? 'progress' : 'start' });
+    stir();
+  }
   // Live conversation: a take the wake word started begins one (when it's switched on); a listen after a reply that
   // ends with no words ends it (they went quiet, or pressed Esc).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'wake') startLive('wake');
@@ -2664,6 +2710,7 @@ function onVoice(m) {
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
+    emitActivity({ regionId: 'temporal_lobe', capability: 'auditory', phase: 'progress' });
     live.heard = true; live.waiting = false;
     if (!live.on && wantsLive(m.text)) startLive('asked');
     else if (live.on && saysGoodbye(m.text)) live.ending = true;
@@ -2982,7 +3029,10 @@ async function areaSnap() {
   snapping = true;
   const file = path.join(os.tmpdir(), `sidekick-area-${Date.now()}.png`);
   try {
-    const res = await hands('select', file);
+    emitActivity({ regionId: 'occipital_lobe', capability: 'vision', phase: 'start' });
+    let res;
+    try { res = await hands('select', file); }
+    finally { emitActivity({ regionId: 'occipital_lobe', capability: 'vision', phase: 'end' }); }
     if (res.cancelled) return;
     await fitImage(file);
     snap = { image: await imageBlock(file, 'image/png'), at: Date.now() };
@@ -3186,6 +3236,10 @@ async function onGuide(m) {
 createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
+  if (typeof m?.type !== 'string') return;
+  if (!['voice_meter', 'playback_meter', 'app_subscribe'].includes(m.type)) {
+    emitActivity({ regionId: 'spinal_cord', capability: 'routing', phase: 'progress' });
+  }
   if (m.type === 'app_subscribe') appEvents.subscribe(m.source, m);
   else if (m.type === 'settings_set' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80 && Number.isSafeInteger(m.expectedRevision)) {
     const { source, requestId, key, value, expectedRevision } = m;
@@ -3216,7 +3270,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'neural_search' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     const reply = (result) => appEvents.send(m.source, { type: 'neural_search_result', requestId: m.requestId, ...result });
     const options = m.search && typeof m.search === 'object' && !Array.isArray(m.search) ? m.search : {};
-    searchMemory(options).then(reply, () => reply({ errorCode: 'memory_unavailable' }));
+    coreActivity(emitActivity, 'lookup_started', {});
+    searchMemory(options).then((result) => {
+      const items = result.items ?? [];
+      const pinpointIds = [...new Set([
+        ...items.filter(({ type }) => type === 'pinpoint').map(({ id }) => id),
+        ...pinpointIdsFor({ factIds: items.filter(({ type }) => type === 'fact').map(({ id }) => id) }),
+      ])].slice(0, 100);
+      coreActivity(emitActivity, 'lookup_finished', { pinpointIds });
+      reply(result);
+    }, () => {
+      coreActivity(emitActivity, 'lookup_finished', { pinpointIds: [] });
+      reply({ errorCode: 'memory_unavailable' });
+    });
   }
   else if ((m.type === 'chat_search' || m.type === 'chat_node_get') && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     const { source, requestId } = m;

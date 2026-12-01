@@ -245,7 +245,8 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   };
   // macOS keeps temp folders under /private/var, a system path to checkOpen: the rule sees them under a plain home.
   const openRule = (p, h, o) => checkOpen(String(p).replace(home, '/Users/ken'), '/Users/ken', o);
-  const mk = () => createAgents({ fork, ui: (m) => events.push(m.e), config, root, userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen: openRule, checkLink }, home, now: () => T });
+  const toolEvents = [];
+  const mk = () => createAgents({ fork, ui: (m) => events.push(m.e), config, root, userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen: openRule, checkLink }, home, onTool: (id, name) => toolEvents.push([id, name]), now: () => T });
   const mgr = mk();
   const tick = () => new Promise((r) => setTimeout(r, 400));
   const lastOf = (type) => events.filter((e) => e.type === type).at(-1);
@@ -278,6 +279,7 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   c.emit('message', { t: 'plan', text: 'Writing the page' }); c.emit('message', { t: 'tool', name: 'write_file' }); await tick();
   assert.equal(lastOf('update').agent.step, 'Writing the page');
   assert.equal(lastOf('update').agent.tool, 'pen');
+  assert.deepEqual(toolEvents.at(-1), [lastOf('update').agent.id, 'write_file']);
   T += 60_000;
   c.emit('message', { t: 'ask', id: 3, question: 'Run `npm install`?' });
   assert.equal(mgr.get(a.id).state, 'waiting');
