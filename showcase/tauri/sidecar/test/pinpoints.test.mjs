@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { createPinpointStore, createPlacement } from '../pinpoints.mjs';
-import { regionSegmenterV1 } from '../regions.mjs';
+import { regionSegmenter } from '../regions.mjs';
 
 let data = [];
 const open = () => createPinpointStore({ records: () => data });
 const source = { sessionId: 'session', nodeId: 'turn' };
 assert.equal(open().capture({ text: 'What should we do?', source }), null);
 const decision = open().capture({ text: 'We decided to ship on Friday.', source });
-assert.equal(regionSegmenterV1.regionAt(decision.anchor), 'frontal_lobe');
+assert.equal(regionSegmenter.regionAt(decision.anchor), 'frontal_lobe');
 data = JSON.parse(JSON.stringify(data));
 assert.deepEqual(open().list()[0].anchor, decision.anchor);
 assert.equal(open().capture({ text: 'Remember that the password is abcd', source }), null);

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { redact } from './diagnostics.mjs';
-import { regionFor, registryVersion, regionSegmenterV1, skeleton } from './regions.mjs';
+import { regionFor, registryVersion, regionSegmenter, skeleton } from './regions.mjs';
 
 const placementVersion = 1;
 const coordinateKey = ({ x, y, z }) => `${x},${y},${z}`;
@@ -17,7 +17,7 @@ function newPinpointId(at) {
   return `pp_${encoded}`;
 }
 
-export function createPlacement({ segmenter = regionSegmenterV1, pointMap } = {}) {
+export function createPlacement({ segmenter = regionSegmenter, pointMap } = {}) {
   const indices = new Map();
   if (pointMap) {
     for (const [index, region] of pointMap.map.entries()) {

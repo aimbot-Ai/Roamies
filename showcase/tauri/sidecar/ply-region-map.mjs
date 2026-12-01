@@ -3,9 +3,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { regions, registryVersion, skeleton, regionSegmenterV1 } from './regions.mjs';
+import { regions, registryVersion, skeleton, regionSegmenter } from './regions.mjs';
 
-export function mapPly(bytes, { expectedHash = skeleton.sha256, segmenter = regionSegmenterV1 } = {}) {
+export function mapPly(bytes, { expectedHash = skeleton.sha256, segmenter = regionSegmenter } = {}) {
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   if (sha256 !== expectedHash) throw new Error('PLY SHA-256 mismatch');
   const end = /(?:^|\n)end_header\r?\n/.exec(bytes.subarray(0, 8192).toString('ascii'));
