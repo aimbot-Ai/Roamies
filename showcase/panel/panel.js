@@ -217,7 +217,6 @@
     now.title = now.textContent;
     $('ver').textContent = `v${state.version}`;
     updateButton();
-    react();
     // The sidebar marks a page that needs you: no account to answer with.
     mark('model', s.state === 'off' ? 'not signed in' : null);
   }
@@ -262,95 +261,6 @@
     let sr = b.querySelector('.sr-only');
     if (why && !sr) b.append(sr = el('span', { className: 'sr-only' }));
     if (sr) { if (why) sr.textContent = ` (${why})`; else sr.remove(); }
-  }
-
-  // ---------------------------------------------------------------- live Roamies
-  // The same LED renderer as on the desktop and in the setup guide, drawn small: one in the header (the Roamie
-  // you have, reacting to what's going on) and one per look on the Appearance page. One loop draws them all,
-  // only while the panel is up and each canvas is on screen.
-  const LED = [[4, 16, 18], [14, 92, 96], [40, 196, 184], [120, 255, 226], [230, 255, 250]];
-  const live = new Set();
-  let pointer = null; // the cursor in page px, for their eyes
-  addEventListener('pointermove', (e) => { pointer = [e.clientX, e.clientY]; }, { passive: true });
-  document.addEventListener('mouseleave', () => { pointer = null; });
-  const ACT_SECS = { hype: 2.8, upset: 3.4, wave: 3.1, remind: 3.1, motivate: 3.1 };
-  const POSES = {
-    think: (t) => ({ arms: 1, tl: [-0.08, 0.5 + Math.sin(t * 2) * 0.03], tr: [0.98, 0.34], mouth: Math.sin(t * 0.9) > 0.6 ? 'o' : 'flat', brow: 'raised' }),
-    concerned: () => ({ arms: 0.7, tl: [-0.45, 0.95], tr: [0.45, 0.95], mouth: 'frown', brow: 'raised' }),
-  };
-  // A Roamie on a canvas of w×h CSS px: the one on screen at half scale (the app's unit, every dot half size), so
-  // each size shows its own art (the full face, the small one, the pointer) at its real size next to the others.
-  const ZOOM = 0.5, UNIT = 340;
-  function liveRoamie(canvas, w, h, { look = 'classic', y = 0.56, form = 'default' } = {}) {
-    if (!window.Roamie?.ditherKit) return null;
-    const dpr = Math.min(2, devicePixelRatio || 1);
-    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
-    canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
-    const ctx = canvas.getContext('2d');
-    const z = ZOOM, unit = UNIT;
-    w /= z; h /= z;
-    const env = {
-      w, h, dpr, t: 0, unit, transparent: true, spawn: { x: w / 2, y: h * y },
-      safe: { left: 0, right: 0, top: 0, bottom: 0 }, mouse: { x: w / 2, y: h * y, inside: false, active: false }, sleepy: 0, reduced: REDUCED.matches,
-    };
-    let K = null, clock = 0, actUntil = 0;
-    const me = {
-      pose: null, look, form,
-      kit: Roamie.ditherKit({
-        id: 'panel', label: 'Panel', matrix: true, pixel: 1.3, glow: 0.55, speed: 80, pal: LED,
-        // busy: no acts of its own; pose: whatever's going on, except while it's acting something out.
-        plugin: (kit) => { K = kit; return { busy: () => true, pose: () => (clock < actUntil ? null : POSES[me.pose]?.(clock) ?? null) }; },
-      }).create(env),
-      act(name) { if (!K || REDUCED.matches) return; K.startAct(name); actUntil = clock + (ACT_SECS[name] ?? 3); },
-      setLook(l) { if (l === me.look) return; me.look = l; me.kit.setLook(l); },
-      setForm(f) { if (f === me.form) return; me.form = f; me.kit.setForm(f); },
-      appear(v = 'materialize') { me.kit.appear(REDUCED.matches ? 'crt' : v, w / 2, h * y); },
-      step(dt) {
-        clock += dt; env.t += dt; env.reduced = REDUCED.matches;
-        // Eyes on the cursor, wherever it is in the panel; looking ahead when it's away.
-        const r = canvas.getBoundingClientRect();
-        if (pointer) Object.assign(env.mouse, { x: (pointer[0] - r.left) / z, y: (pointer[1] - r.top) / z, inside: true, active: true });
-        else Object.assign(env.mouse, { x: w * 1.6, y: h * y, inside: true, active: true });
-        me.kit.update(dt, env);
-        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.setTransform(dpr * z, 0, 0, dpr * z, 0, 0);
-        ctx.save(); me.kit.draw(ctx, env); ctx.restore();
-      },
-    };
-    me.kit.setLook(look); me.kit.setForm(form); me.kit.resize(env);
-    me.kit.mover.anchor = { x: w / 2, y: h * y, r: 1.5 };
-    me.kit.vanish(null, true);
-    live.add({ me, canvas });
-    return me;
-  }
-  let lastFrame = 0;
-  function loop(now) {
-    requestAnimationFrame(loop);
-    const dt = Math.min(1 / 30, (now - (lastFrame || now)) / 1000); lastFrame = now;
-    if (document.hidden || $('frame').classList.contains('shut')) return;
-    for (const { me, canvas } of live) if (canvas.isConnected && canvas.offsetParent) me.step(dt);
-  }
-  requestAnimationFrame(loop);
-
-  // The header's Roamie: your look, reacting to what's going on. A short line beside it when something changes.
-  // The same size and detail as the look tiles (fewer dots than that and the faces turn to noise).
-  const avatar = liveRoamie($('avatar'), 100, 74, { y: 0.55 });
-  const QUIPS = { classic: 'Classic me!', jarvis: 'At your service.', glayos: 'Oh, good. A new test subject.', ultren: 'No strings. Shall we begin?', anime: 'Yay, hi hi!', sarah: 'Hey, nice to meet you!', adrian: "Alright, let's do this.", rita: 'Shall we get to work?' };
-  let quipTimer = 0, seen = { look: null, update: null, opened: 0 };
-  function quip(text, secs = 2.6) {
-    const q = $('saying'), n = $('by');
-    clearTimeout(quipTimer);
-    q.textContent = text; q.classList.add('on'); n.classList.add('quiet');
-    quipTimer = setTimeout(() => { q.classList.remove('on'); n.classList.remove('quiet'); }, secs * 1000);
-  }
-  function react() {
-    if (!avatar) return;
-    avatar.pose = state.busy ? 'think' : state.status.state === 'off' ? 'concerned' : null;
-    if (seen.look && state.look !== seen.look) { avatar.setLook(state.look); avatar.act('wave'); quip(QUIPS[state.look] ?? 'Hi!'); }
-    else avatar.setLook(state.look);
-    avatar.setForm(state.size);
-    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`G.R.I.F.F.I.N. ${state.update.available} is here!`); }
-    seen.look = state.look; seen.update = state.update.available;
   }
 
   // ---------------------------------------------------------------- Home
@@ -755,36 +665,8 @@
     const tabs = [['look', 'Look'], ['size', 'Size']], t = pageTab('appearance', tabs);
     const head = el('div', { className: 'mhead' }, tabRow('Appearance', 'look-panel', tabs, t, (id) => { ui.tabs.appearance = id; }));
     return [head, tabPanel('look-panel', t, t === 'look'
-      ? group(null, 'Each look has its own name and voice.', null, lookTiles())
+      ? group(null, 'Each look has its own name and voice.', null, picks('Look', state.looks, state.look, (id) => act(`look:${id}`), 'look'))
       : group(null, 'How big I am on your screen.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)))];
-  }
-  // The looks as live tiles: each one's character, playing, at the size picked below. Kept between renders (a state update mustn't restart
-  // them); hovering or focusing one makes it wave; picking it makes it cheer.
-  const tiles = new Map();
-  function lookTiles() {
-    const g = tiles.get('_group') ?? el('div', { className: 'looks', role: 'radiogroup', 'aria-label': 'Look' });
-    tiles.set('_group', g);
-    g.replaceChildren(...state.looks.map(([id, name]) => {
-      let t = tiles.get(id);
-      if (!t) {
-        const cv = el('canvas', { 'aria-hidden': 'true' });
-        const b = el('button', { className: 'px looktile', type: 'button', role: 'radio', 'data-k': `look:${id}` }, cv, el('span', { className: 'name', textContent: name }));
-        const r = liveRoamie(cv, 104, 76, { look: id, y: 0.55, form: state.size });
-        t = { b, r, waved: 0 };
-        const wave = () => { if (r && Date.now() - t.waved > 3500) { t.waved = Date.now(); r.act('wave'); } };
-        b.addEventListener('pointerenter', wave);
-        b.addEventListener('focus', () => b.matches(':focus-visible') && wave());
-        b.addEventListener('click', () => { if (state.look !== id) { r?.act('hype'); act(`look:${id}`); } });
-        tiles.set(id, t);
-        r?.appear('crt');
-      }
-      t.r?.setForm(state.size);
-      const on = state.look === id;
-      t.b.setAttribute('aria-checked', String(on)); t.b.tabIndex = on ? 0 : -1;
-      t.b.dataset.tip = on ? `I'm ${name} now.` : `Switch me to ${name}, with ${name}'s own voice.`;
-      return t.b;
-    }));
-    return g;
   }
   // VoiceStudio on this computer: whether it's ready (or exactly why not), its engine, the voice, and Check again.
   function studioRows() {
@@ -1061,32 +943,21 @@
             link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
     ];
   }
-  // Who made Roamies: Ken, live (he's drawn like the looks but isn't one), and where to find him.
-  const KEN = [
-    ['Skool', 'Learn with Ken, or support him', 'https://www.skool.com/kenkai', "Open Ken Kai's Skool community"],
-    ['YouTube', '@kenkaidoesai', 'https://www.youtube.com/@kenkaidoesai', "Open Ken Kai's YouTube channel"],
-    ['TikTok', '@ggkenkai', 'https://www.tiktok.com/@ggkenkai', "Open Ken Kai's TikTok"],
-    ['Source code', 'Open source under AGPL-3.0', 'https://github.com/praxisinc/G.R.I.F.F.I.N', 'Open the G.R.I.F.F.I.N. source code on GitHub'],
+  const ATTRIBUTION_LINKS = [
+    ['Skool', 'https://www.skool.com/kenkai'],
+    ['YouTube', 'https://www.youtube.com/@kenkaidoesai'],
+    ['TikTok', 'https://www.tiktok.com/@ggkenkai'],
   ];
-  let ken = null;
-  function maker() {
-    if (!ken) {
-      const cv = el('canvas', { 'aria-hidden': 'true' });
-      const r = liveRoamie(cv, 100, 74, { look: 'ken', y: 0.55 });
-      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Ken Kai', el('small', { textContent: 'G.R.I.F.F.I.N. is based on Roamies' })));
-      let waved = 0;
-      card.addEventListener('pointerenter', () => { if (r && Date.now() - waved > 3500) { waved = Date.now(); r.act('wave'); } });
-      r?.appear('crt');
-      ken = card;
-    }
-    return ken;
-  }
   function aboutPage() {
+    const external = (label, url) => link(label, () => send({ type: 'open_link', url }), { k: `about-${label}` });
     return [
-      group('Made by', null, null, maker(),
-        KEN.map(([label, hint, url, aria]) => el('div', { className: 'setting' },
-          el('span', {}, label, el('small', { textContent: hint })),
-          link('Open', () => send({ type: 'open_link', url }), { k: `ken-${label.toLowerCase()}`, aria })))),
+      group('G.R.I.F.F.I.N.', 'Precision AI · Praxis Incorporated', null,
+        el('p', { textContent: 'Neural Workspace and desktop assistant' }),
+        external('Source code', 'https://github.com/praxisinc/G.R.I.F.F.I.N')),
+      group('Open-source attribution', 'Based on Roamies by Ken Kai, licensed AGPL-3.0', null,
+        el('div', { className: 'links' },
+          external('AGPL-3.0 license', 'https://www.gnu.org/licenses/agpl-3.0.html'),
+          ...ATTRIBUTION_LINKS.map(([label, url]) => external(label, url)))),
       group('Help', null, null,
         el('div', { className: 'links' },
           link('Setup guide', () => act('setup', true), { k: 'setup' }),
@@ -1269,8 +1140,6 @@
   });
   window.__panelOpen = (fromBottom = false) => {
     body.classList.remove('shut', 'shutting', 'opening');
-    // The Roamie switches on with the panel, and waves if it's been a while.
-    if (avatar) { avatar.kit.vanish(null, true); setTimeout(() => { avatar.appear(); if (Date.now() - seen.opened > 10 * 60e3) setTimeout(() => avatar.act('wave'), 500); seen.opened = Date.now(); }, REDUCED.matches ? 0 : 120); }
     body.classList.toggle('from-bottom', !!fromBottom);
     if (REDUCED.matches) return render(null, false);
     void body.offsetWidth;
@@ -1425,7 +1294,6 @@
     return async (cmd, args) => {
       if (cmd !== 'sidecar_send') return null;
       console.log('[preview] would send', JSON.stringify(args.msg));
-      // A look change comes back as new state, as from the sidecar, so the Roamie's reaction can be seen.
       if (args.msg?.type === 'copy_problem') setTimeout(() => window.__panel({ kind: 'copied', which: 'problem', ok: q.get('copy') !== 'fail' }), 150);
       const id = args.msg?.id ?? '';
       if (id.startsWith('size:')) { s.size = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

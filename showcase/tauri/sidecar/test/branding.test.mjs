@@ -20,7 +20,7 @@ const files = [
 // What may stay, and why. Each is as narrow as it can be, and has to be in use.
 const allowed = [
   // attribution
-  [/based on Roamies( by Ken Kai)?/g, /(panel\.js|about\.mjs)$/],
+  [/Based on Roamies by Ken Kai, licensed AGPL-3\.0/g, /panel\.js$/],
   // the data folder and what's in it, by its real name on disk
   [/[~{}\w]*[\/\\]+Roamies(?=[\/\\]|["'`)\s,]|$)/g, /\.(mjs|rs)$/], [/Roamies(\/|\\\/)\(?(Data|Skills|Agents)/g, /\.mjs$/], [/'Roamies'(, 'Data'|\)|, '\.Data)/g, /(datadir|owner-file)\.mjs$/],
   [/\\bRoamies\\b/g, /safety\.mjs$/], [/join\("Roamies"\)/g, /main\.rs$/], [/path\.join\(process\.env\.LOCALAPPDATA, 'Roamies'\)/g, /voicemodel\.mjs$/],
@@ -71,7 +71,7 @@ test('the scan catches a new one', () => {
     ['tauri/src-tauri/src/main.rs', '.tooltip("Roamies")'], ['tauri/src-tauri/src/sidecar.rs', 'fallback_menu(app, "Roamies stopped");'], ['tauri/src-tauri/tauri.conf.json', '"productName": "Roamies",'],
     ['tauri/src-tauri/Info.plist', '<string>Roamies listens.</string>'], ['tauri/src-tauri/hands/main.swift', 'fail("Roamies needs Accessibility")'],
   ]) assert.equal(visible(name, `${line}\n`).length, 1, `${name}: ${line}`);
-  assert.deepEqual(visible('panel/panel.js', "// Roamies, in a comment\nconst text = 'G.R.I.F.F.I.N. is based on Roamies';\nwindow.Roamie.wake();\n"), []);
+  assert.deepEqual(visible('panel/panel.js', "// Roamies, in a comment\nconst text = 'Based on Roamies by Ken Kai, licensed AGPL-3.0';\nwindow.Roamie.wake();\n"), []);
 });
 
 test('the names people see, and the ones that must not move', () => {
@@ -96,9 +96,9 @@ test('the names people see, and the ones that must not move', () => {
   assert.match(read('tauri/sidecar/datadir.mjs'), /path\.join\(baseDir\(env\), 'Roamies'\)/);
   assert.match(rust, /with_id\("roamies"\)/);
   // Attribution and licence.
-  assert.match(read('panel/panel.js'), /G\.R\.I\.F\.F\.I\.N\. is based on Roamies/);
-  assert.match(read('panel/index.html'), /By Ken Kai/);
-  assert.match(read('tauri/sidecar/about.mjs'), /G\.R\.I\.F\.F\.I\.N\. is based on Roamies by Ken Kai/);
+  assert.match(read('panel/panel.js'), /Based on Roamies by Ken Kai, licensed AGPL-3\.0/);
+  assert.match(read('panel/index.html'), /Precision AI · Praxis Incorporated/);
+  assert.match(read('tauri/sidecar/about.mjs'), /Precision AI desktop assistant from Praxis Incorporated/);
   assert.match(read('../LICENSE'), /GNU AFFERO GENERAL PUBLIC LICENSE/);
   assert.match(read('../THIRD_PARTY_NOTICES.md'), /Roamies is licensed under \[AGPL-3\.0\]/);
   assert.equal(JSON.parse(read('tauri/sidecar/package.json')).license, 'AGPL-3.0-only');

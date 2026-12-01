@@ -1,0 +1,20 @@
+/* Precision AI controls shared by Settings and setup. */
+:root {
+  --bg: #030812; --panel: #0b1930;
+  --ink: #d6f7ff; --ink-2: #b5d3e6; --ink-3: #94b5cc;
+  --accent: #0ecced; --accent-hi: #72e6ff; --accent-lo: #389cff; --accent-ink: #030812;
+  --line: #1d3656; --line-hi: #305b86; --line-hot: #389cff;
+  --display: "Segoe UI", system-ui, sans-serif;
+  --mono: "Segoe UI", "Roamies Arabic", system-ui, sans-serif;
+}
+body { font-size: 13px; font-stretch: normal; }
+.px, .px::before { clip-path: none; border-radius: 9px; }
+.px { --bw: 1px; }
+.px::before { border-radius: 8px; }
+.px:focus-visible, .px:has(:focus-visible) { --bw: 2px; }
+.led { border-radius: 50%; background: #263d59; }
+.led.on { box-shadow: 0 0 10px #0ecced85; }
+.led.busy { animation-timing-function: ease-in-out; }
+.switch { border-radius: 999px; }
+.switch::before, .switch::after { border-radius: inherit; }
+::-webkit-scrollbar-thumb { border-radius: 999px; }

@@ -7,8 +7,8 @@ const mac = aboutRoamies({ ...base, mac: true, snap: true, pointer: true, voice:
 const win = aboutRoamies(base);
 const linux = aboutRoamies({ ...base, linux: true, voice: true, wake: true });
 assert.match(mac, /lives in the menu bar at the top of the screen/);
-assert.match(mac, /Show JARVIS, Ask JARVIS…, Ask About an Area…, Stop, Quit G\.R\.I\.F\.F\.I\.N\./);
-assert.match(mac, /G\.R\.I\.F\.F\.I\.N\. is based on Roamies by Ken Kai/);
+assert.match(mac, /Settings, Show JARVIS, Ask JARVIS…, Ask About an Area…, Stop, Quit G\.R\.I\.F\.F\.I\.N\./);
+assert.match(mac, /Open G\.R\.I\.F\.F\.I\.N\. in that menu to open the Neural Workspace/);
 assert.doesNotMatch(mac, /Appearance \(Look:/);
 assert.match(mac, /Wake word \(say "Hey Griffin"/);
 assert.match(mac, /Voice Provider: Fish Audio, Gemini or VoiceStudio/);

@@ -27,7 +27,9 @@ for (const [, id, label] of looks) assert.ok(guide.includes(`['${id}', '${label}
   const obj = (text, name) => new Function(`return ${text.match(new RegExp(`const ${name} = (\\{[^}]*\\})`))[1]}`)();
   const said = obj(side, 'LOOK_GREETINGS');
   assert.deepEqual(Object.keys(said), looks.map((m) => m[1]), 'a greeting for every look');
-  assert.deepEqual(obj(src('../../../panel/panel.js'), 'QUIPS'), said, 'Settings shows the spoken greeting');
+  const settings = src('../../../panel/index.html');
+  assert.match(settings, /class="brand-logo"[^>]*precision-ai-complete\.png/, 'Settings shows the approved logo');
+  assert.doesNotMatch(settings, /<canvas\b/, 'Settings does not mount a character preview');
   assert.deepEqual(obj(guide, 'LOOK_QUIPS'), said, 'the setup guide shows the spoken greeting');
   const set = side.slice(side.indexOf('function setLook('), side.indexOf('\n}\n', side.indexOf('function setLook(')));
   assert.match(set, /if \(changed && VOICE_ON\(\) && !busy\)/, 'only for a new look, with voice on, and not over a reply');
