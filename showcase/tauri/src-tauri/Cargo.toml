@@ -3,11 +3,16 @@ name = "roamies"
 version = "0.1.53"
 edition = "2021"
 # src/bin holds the Linux overlay host too; the Tauri CLI needs to know which binary is the app.
-default-run = "roamies"
+default-run = "Griffin"
 license = "AGPL-3.0-only"
 description = "G.R.I.F.F.I.N.: AI desktop companions"
 repository = "https://github.com/KenKaiii/Roamies"
 homepage = "https://github.com/KenKaiii/Roamies"
+
+# The app binary is Griffin.exe on Windows (Griffin elsewhere); the package and helper binaries keep their roamies names.
+[[bin]]
+name = "Griffin"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
