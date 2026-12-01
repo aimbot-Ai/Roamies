@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeJson } from './store.mjs';
+import { knowledgeWords, writeJson } from './store.mjs';
 import { redact } from './diagnostics.mjs';
 
 const MAX_NODES = 1200;
@@ -135,7 +135,7 @@ function diskIndex(dataDir) {
   const cache = path.join(dataDir, 'chat-search-v1');
   const locations = new Map();
   const bySession = new Map();
-  const nodes = new Map();
+  const nodes = new Map(), topics = new Map();
   let ready = false;
 
   async function update(name) {
@@ -158,12 +158,24 @@ function diskIndex(dataDir) {
       if (rows.length) await writeJson(file, record, { strict: true });
       else await fs.unlink(file).catch((error) => { if (error.code !== 'ENOENT') throw error; });
     }
-    for (const row of bySession.get(name)?.nodes ?? []) nodes.delete(row.id);
+    for (const row of bySession.get(name)?.nodes ?? []) {
+      for (const term of nodes.get(row.id)?.terms ?? []) {
+        const posting = topics.get(term);
+        posting.delete(row.id);
+        if (!posting.size) topics.delete(term);
+      }
+      nodes.delete(row.id);
+    }
     if (record.nodes.length) bySession.set(name, record);
     else bySession.delete(name);
     for (const row of record.nodes) {
       const { turns, ...summary } = row;
-      nodes.set(row.id, { row, summary, text: turns.map((turn) => turn.text).join('\n').normalize('NFKC').toLowerCase() });
+      const terms = [...knowledgeWords(turns[0].text)].filter((term) => term.length >= 4);
+      for (const term of terms) {
+        if (!topics.has(term)) topics.set(term, new Set());
+        topics.get(term).add(row.id);
+      }
+      nodes.set(row.id, { row, summary, terms, text: turns.map((turn) => turn.text).join('\n').normalize('NFKC').toLowerCase() });
     }
   }
 
@@ -184,8 +196,25 @@ function diskIndex(dataDir) {
     } else {
       for (const id of changed) if (sessionName.test(`${id}.json`)) await update(`${id}.json`);
     }
-    return nodes;
+    return { nodes, topics };
   };
+}
+
+function connectTopics(node, { nodes, topics }) {
+  const session = node.contextRefs[0].id;
+  const scores = new Map();
+  for (const term of nodes.get(node.id)?.terms ?? []) {
+    const posting = topics.get(term);
+    if (posting.size > 100) continue;
+    for (const id of posting) {
+      if (nodes.get(id).summary.contextRefs[0].id !== session) scores.set(id, (scores.get(id) ?? 0) + 1);
+    }
+  }
+  const links = [...scores].filter(([, score]) => score >= 2)
+    .sort(([a, scoreA], [b, scoreB]) => scoreB - scoreA || a.localeCompare(b)).slice(0, 8);
+  return { ...node, connections: [...node.connections, ...links.map(([nodeId]) => ({
+    type: 'shared_topic', nodeId, evidence: nodes.get(nodeId).summary.contextRefs[0].id,
+  }))] };
 }
 
 export function createChatMemory(load, { dataDir, activeNodes = Number(process.env.GRIFFIN_ACTIVE_NODES || MAX_NODES) } = {}) {
@@ -199,7 +228,7 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
     if (!current && refresh) {
       const batch = new Set(changed);
       changed.clear();
-      current = queued.then(() => refresh(batch)).then((nodes) => ({ diskNodes: nodes }));
+      current = queued.then(() => refresh(batch)).then((disk) => ({ disk }));
       queued = current.catch(() => { changed.add(null); });
     }
     current ??= Promise.resolve().then(load).then((sessions) => {
@@ -226,7 +255,7 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
       return { items: [], errorCode: 'stale_cursor' };
     }
     const matches = [];
-    for (const { summary: node, text } of (searchable ?? data.diskNodes).values()) {
+    for (const { summary: node, text } of (searchable ?? data.disk.nodes).values()) {
       if (epochMs(from) != null && (node.startedAt ?? -1) < from) continue;
       if (epochMs(to) != null && (node.startedAt ?? Infinity) > to) continue;
       const title = node.title.toLowerCase();
@@ -235,13 +264,16 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
     }
     matches.sort((a, b) => b.score - a.score || (b.node.updatedAt ?? 0) - (a.node.updatedAt ?? 0) || a.node.id.localeCompare(b.node.id));
     return {
-      items: matches.slice(offset, offset + PAGE_SIZE).map(({ node }) => node),
+      items: matches.slice(offset, offset + PAGE_SIZE).map(({ node }) => data.disk ? connectTopics(node, data.disk) : node),
       ...(offset + PAGE_SIZE < matches.length ? { nextCursor: `${token}.${offset + PAGE_SIZE}` } : {}),
     };
   }
   async function get(id) {
-    const { hot, searchable, rev, diskNodes } = await index();
-    if (diskNodes) return diskNodes.get(id)?.row ?? null;
+    const { hot, searchable, rev, disk } = await index();
+    if (disk) {
+      const row = disk.nodes.get(id)?.row;
+      return row ? connectTopics(row, disk) : null;
+    }
     if (hot.has(id)) return hot.get(id);
     const row = searchable.get(id);
     if (!row) return null;

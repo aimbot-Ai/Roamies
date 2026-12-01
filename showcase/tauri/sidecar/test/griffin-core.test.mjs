@@ -75,7 +75,8 @@ test('Griffin Core C1-C6 with local memory and a mock search tool', async () => 
   assert.equal(corrected.text, 'Mike uses Firefox.');
   assert.equal(corrected.verificationStatus, 'verified');
   assert.equal(corrected.createdAt, 42);
-  assert.deepEqual(corrected.relationships, links);
+  assert.deepEqual(corrected.relationships.slice(0, links.length), links);
+  assert.ok(corrected.relationships.some(({ type, id }) => type === 'corrected_in' && id === historic.id));
   assert.equal((await store.addFact(legacy.text)).text, corrected.text);
   assert.notEqual(hashItem('f', corrected), hashItem('f', { ...corrected, corrections: { ...corrected.corrections, count: 1 } }));
   const reopened = await import(storeUrl.href + '?reopen');
@@ -83,7 +84,10 @@ test('Griffin Core C1-C6 with local memory and a mock search tool', async () => 
   assert.deepEqual(reopened.listFacts().find(({ id }) => id === related.id).relationships, related.relationships);
   assert.equal(JSON.parse(await fs.readFile(memoryFile, 'utf8')).futureTopLevel, true);
   assert.deepEqual(corrected.futureField, legacy.futureField);
+  await reopened.deleteSession(historic.id);
+  assert.equal(reopened.listFacts().find(({ id }) => id === corrected.id).source.sessionId, undefined);
   await reopened.forgetFact(corrected.id);
+  assert.deepEqual(reopened.listFacts().find(({ id }) => id === related.id).relationships, []);
   assert.equal(reopened.listFacts().some(({ id }) => id === corrected.id), false);
   await reopened.clearFacts();
   assert.deepEqual(JSON.parse(await fs.readFile(memoryFile, 'utf8')).facts, []);

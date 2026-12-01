@@ -191,4 +191,42 @@ assert.deepEqual(checkFolder('~/Cloud', TMP), { ok: true, dir: path.join(TMP, 'C
   assert.ok(newer.readOnly && !newer.trusted, 'memory from a newer Roamies');
   delete process.env.ROAMIES_DATA_DIR;
 }
+// Full fact metadata, including histories exceeding the old per-item sync limit.
+{
+  process.env.ROAMIES_DATA_DIR = path.join(TMP, 'metadata-origin');
+  const origin = await import('../store.mjs?metadata-origin');
+  const sessionId = '20261130-000000-abcdef';
+  const source = { type: 'conversation', sessionId, nodeId: 'turn-42' };
+  const first = await origin.addFact('Mike uses Firefox Developer Edition.', { source, verificationStatus: 'verified' });
+  const related = await origin.addFact('Mike tests extensions in Firefox Developer Edition.', { source });
+  for (let i = 0; i < 16; i++) {
+    await origin.correctFact(first.id, `Mike uses Firefox Developer Edition version ${i}.`, {
+      source: { ...source, type: 'user_correction' }, verificationStatus: 'verified', explicit: true,
+    });
+  }
+  const expected = origin.listFacts();
+  assert.equal(expected[0].corrections.count, 16);
+  assert.ok(expected[0].relationships.some(({ type, id }) => type === 'related' && id === related.id));
+  assert.ok(expected[0].relationships.some(({ type }) => type === 'supersedes'));
+  assert.ok(expected[0].relationships.some(({ type }) => type === 'learned_from'));
+  assert.ok(expected[0].relationships.some(({ type }) => type === 'corrected_in'));
+  const device = 'abcabcabcabc', receiver = 'abcdefabcdef';
+  const folder = path.join(TMP, 'metadata-sync');
+  const key = Buffer.alloc(32, 42);
+  const outbound = merge({ local: origin.syncSnapshot(), device });
+  await writeOwn(folder, device, outbound.out, key);
+  const remotes = await readRemotes(folder, receiver, key);
+  process.env.ROAMIES_DATA_DIR = path.join(TMP, 'metadata-receiver');
+  const target = await import('../store.mjs?metadata-receiver');
+  const local = target.syncSnapshot();
+  const inbound = merge({ local, device: receiver, remotes });
+  assert.equal(await target.applySynced(inbound, local.basis), true);
+  assert.deepEqual(target.listFacts(), expected);
+  assert.deepEqual((await import('../store.mjs?metadata-reopened')).listFacts(), expected);
+  await target.forgetFact(first.id);
+  assert.ok(target.listFacts()[0].relationships.every(({ id }) => id !== first.id));
+  await target.clearFacts();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target.DIR, 'memory.json.bak'), 'utf8')).facts, []);
+  delete process.env.ROAMIES_DATA_DIR;
+}
 console.log('sync tests: passed');

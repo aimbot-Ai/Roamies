@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
+  addFact, correctFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, deleteSession, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
   touchFacts, forDisk, forProvider, loadLatestSession, newSession, onSessionChange, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -3184,6 +3184,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'attachment_pick' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) selectionRequests.set(m.source, m.requestId);
   else if (m.type === 'attachment_selected' && typeof m.source === 'string') selectedFiles(m).catch(() => {});
   else if (m.type === 'turn_submit') submitTurn(m.source, m);
+  else if (m.type === 'chat_session_delete' && typeof m.source === 'string' &&
+      typeof m.requestId === 'string' && m.requestId.length <= 80 && typeof m.sessionId === 'string') {
+    const reply = (result) => appEvents.send(m.source, { type: 'chat_session_delete_result', requestId: m.requestId, ...result });
+    if (busy || onboarding) { reply({ errorCode: 'busy' }); return; }
+    if (session?.id === m.sessionId) { dropLearn(); freshSession(); }
+    deleteSession(m.sessionId).then((deleted) => {
+      if (deleted) { syncSoon(); menu(); }
+      reply({ deleted });
+    }, () => reply({ errorCode: 'memory_unavailable' }));
+  }
   else if ((m.type === 'chat_search' || m.type === 'chat_node_get') && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     const { source, requestId } = m;
     const search = m.type === 'chat_search';

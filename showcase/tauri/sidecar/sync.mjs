@@ -84,7 +84,7 @@ function validItem(key, v) {
     if (!STATUS.has(v.status) || (v.due != null && !Number.isFinite(v.due)) || !Number.isFinite(v.createdAt)) return false;
     if (v.kind != null && v.kind !== 'reminder' && v.kind !== 'commitment') return false;
   }
-  return Object.keys(v).length <= 20 && JSON.stringify(v).length <= 2000;
+  return Object.keys(v).length <= 20 && JSON.stringify(v).length <= (key[0] === 'f' ? MAX_FILE : 2000);
 }
 /** A remote file's contents → { device, items, tombs } with anything malformed dropped, or null. */
 export function cleanRemote(data, now = Date.now()) {

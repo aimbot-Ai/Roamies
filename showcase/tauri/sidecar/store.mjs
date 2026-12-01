@@ -15,6 +15,7 @@ const MEMORY = path.join(DIR, 'memory.json');
 const SESSION_FILE = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
 const KEEP_SESSIONS = 60;
 const sessionListeners = new Set();
+const deletedSessions = new Set();
 export function onSessionChange(listener) { sessionListeners.add(listener); return () => sessionListeners.delete(listener); }
 const sessionsChanged = (id) => Promise.all([...sessionListeners].map((listener) => listener(id)));
 
@@ -173,6 +174,8 @@ export function deleteSession(id) {
     try {
       for (const dir of [SESSIONS, ...await archiveDirs(id)]) await removeSessionFiles(dir, name);
     } finally { await sessionsChanged(id); }
+    deletedSessions.add(id);
+    await unlinkConversationFacts(id);
     return true;
   });
 }
@@ -331,7 +334,16 @@ const loadMemory = () => {
   if (!Array.isArray(memory.facts)) memory.facts = []; // added later: older files have no facts yet
   return memory;
 };
-const saveMemory = () => (memoryReadOnly ? Promise.resolve() : writeJson(MEMORY, memory, { backup: true }));
+const saveMemory = ({ purge = false } = {}) => {
+  if (memoryReadOnly) return Promise.resolve();
+  if (!purge) return writeJson(MEMORY, memory, { backup: true });
+  // A recovery backup must carry explicit deletions too.
+  const snapshot = structuredClone(memory);
+  return writeJson(MEMORY, snapshot, {
+    strict: true,
+    afterWrite: () => writeJson(`${MEMORY}.bak`, snapshot, { strict: true }),
+  });
+};
 
 /**
  * Due time → ms, or null for none, or undefined if unreadable. Accepts local times
@@ -559,8 +571,11 @@ export function syncSnapshot() {
 export async function applySynced({ commitments, facts }, basis) {
   const m = loadMemory();
   if (memoryReadOnly || JSON.stringify({ commitments: m.commitments, facts: m.facts }) !== basis) return false;
+  const ids = new Set(facts.map(({ id }) => id));
+  const deleted = m.facts.filter(({ id }) => !ids.has(id)).map(({ id }) => id);
   m.commitments = commitments; m.facts = facts;
-  await saveMemory();
+  for (const id of deleted) unlinkRelatedFacts(id);
+  await saveMemory({ purge: deleted.length > 0 });
   return true;
 }
 
@@ -593,8 +608,51 @@ function factMetadata({ source, verificationStatus, relationships }) {
   };
 }
 
+const addRelationship = (fact, edge) => {
+  const list = fact.relationships ??= [];
+  if (!list.some((item) => item.type === edge.type && item.id === edge.id && item.revision === edge.revision)) list.push(edge);
+};
+
+function linkFact(fact, source, corrected = false) {
+  if (source?.sessionId) addRelationship(fact, { type: corrected ? 'corrected_in' : 'learned_from', id: source.sessionId });
+  const words = knowledgeWords(fact.text);
+  for (const other of loadMemory().facts) {
+    if (other.id === fact.id) continue;
+    const shared = [...knowledgeWords(other.text)].filter((word) => words.has(word));
+    if (shared.length < 2) continue;
+    addRelationship(fact, { type: 'related', id: other.id });
+    addRelationship(other, { type: 'related', id: fact.id });
+  }
+}
+
+function unlinkRelatedFacts(id) {
+  for (const fact of loadMemory().facts) {
+    if (fact.relationships) fact.relationships = fact.relationships.filter((edge) => edge.id !== id && edge.targetId !== id);
+  }
+}
+
+async function unlinkConversationFacts(id) {
+  let changed = false;
+  const withoutConversation = (source) => {
+    if (source?.sessionId !== id) return source;
+    const { sessionId, nodeId, ...rest } = source;
+    changed = true;
+    return rest;
+  };
+  for (const fact of loadMemory().facts) {
+    fact.source = withoutConversation(fact.source);
+    for (const entry of fact.corrections?.history ?? []) entry.source = withoutConversation(entry.source);
+    if (fact.relationships?.some((edge) => edge.id === id || edge.targetId === id)) {
+      fact.relationships = fact.relationships.filter((edge) => edge.id !== id && edge.targetId !== id);
+      changed = true;
+    }
+  }
+  if (changed) await saveMemory({ purge: true });
+}
+
 /** Saves a fact, retaining metadata on a duplicate and respecting explicit corrections. */
 export async function addFact(text, metadata = {}) {
+  if (deletedSessions.has(metadata.source?.sessionId)) return null;
   const t = factText(text), key = factKey(t), facts = loadMemory().facts;
   const same = facts.find((f) => factKey(f.text) === key);
   const corrected = facts.find((f) => f.corrections?.history?.some((entry) => factKey(entry.previousText) === key));
@@ -602,31 +660,43 @@ export async function addFact(text, metadata = {}) {
   const now = Date.now(), meta = factMetadata(metadata);
   if (same) {
     // Learning passes cannot downgrade evidence or replace the provenance of a correction.
-    if (!same.corrections?.count && (same.verificationStatus !== 'verified' || meta.verificationStatus === 'verified')) Object.assign(same, meta);
+    if (!same.corrections?.count && (same.verificationStatus !== 'verified' || meta.verificationStatus === 'verified')) Object.assign(same, { ...meta, relationships: [...(same.relationships ?? []), ...(meta.relationships ?? [])] });
     same.updatedAt = now;
+    linkFact(same, metadata.source);
     await saveMemory();
     return factView(same);
   }
   const f = { id: newId('f'), text: t, createdAt: now, updatedAt: now, ...meta };
   facts.push(f);
-  if (facts.length > FACT_CAP) facts.splice(0, facts.length - FACT_CAP);
+  linkFact(f, metadata.source);
+  if (facts.length > FACT_CAP) {
+    for (const removed of facts.splice(0, facts.length - FACT_CAP)) unlinkRelatedFacts(removed.id);
+  }
   await saveMemory();
   return factView(f);
 }
 
 /** Update in place so relationships pointing at this fact continue to resolve. */
 export async function correctFact(id, text, { explicit = false, ...metadata } = {}) {
+  if (deletedSessions.has(metadata.source?.sessionId)) return null;
   const fact = loadMemory().facts.find((f) => f.id === id);
   if (!fact) return null;
   const t = factText(text), before = factView(fact);
   if (!explicit && (factKey(fact.text) === factKey(t) ||
       before.corrections.history.some((entry) => factKey(entry.previousText) === factKey(t)))) return before;
   const at = Date.now();
-  const entry = { at, previousText: fact.text, text: t, source: metadata.source ?? null };
-  Object.assign(fact, factMetadata(metadata), {
+  const entry = { at, previousText: fact.text, text: t, source: structuredClone(metadata.source ?? null) };
+  const meta = factMetadata(metadata);
+  if (meta.relationships) meta.relationships = [...before.relationships, ...meta.relationships];
+  Object.assign(fact, meta, {
     text: t, updatedAt: at,
     corrections: { ...before.corrections, count: before.corrections.count + 1, history: [...before.corrections.history, entry] },
   });
+  for (const other of loadMemory().facts.filter((item) => item.id !== id && factKey(item.text) === factKey(before.text))) {
+    addRelationship(fact, { type: 'supersedes', id: other.id });
+  }
+  addRelationship(fact, { type: 'supersedes', id, revision: before.corrections.count });
+  linkFact(fact, metadata.source, true);
   await saveMemory();
   return factView(fact);
 }
@@ -657,7 +727,7 @@ export function touchFacts(ids) {
 export async function clearFacts() {
   const n = loadMemory().facts.length;
   memory.facts = [];
-  await saveMemory();
+  await saveMemory({ purge: true });
   return n;
 }
 
@@ -665,7 +735,8 @@ export async function forgetFact(id) {
   const facts = loadMemory().facts, i = facts.findIndex((f) => f.id === id);
   if (i < 0) return null;
   const [f] = facts.splice(i, 1);
-  await saveMemory();
+  unlinkRelatedFacts(id);
+  await saveMemory({ purge: true });
   return f;
 }
 
