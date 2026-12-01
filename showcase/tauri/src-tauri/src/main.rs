@@ -802,7 +802,9 @@ fn splash_finish_inner(app: &AppHandle) {
     }
     show_workspace(app);
     if let Some(mode) = guide {
-        open_onboarding(app, mode.as_deref());
+        // Off the main thread: on Windows, building a webview from inside a main-thread callback deadlocks.
+        let app = app.clone();
+        thread::spawn(move || open_onboarding(&app, mode.as_deref()));
     }
 }
 
@@ -818,9 +820,15 @@ fn show_workspace(app: &AppHandle) {
     if SPLASH_ACTIVE.load(Ordering::SeqCst) {
         return;
     }
-    let window = match app.get_webview_window(WORKSPACE_LABEL) {
-        Some(window) => window,
-        None => match WebviewWindowBuilder::new(app, WORKSPACE_LABEL, WebviewUrl::App("griffin/index.html".into()))
+    if let Some(window) = app.get_webview_window(WORKSPACE_LABEL) {
+        reveal_workspace(app, &window);
+        return;
+    }
+    // Built off the main thread: show_workspace runs from tray, menu and splash callbacks on the main thread, and on
+    // Windows building a webview there blocks the event loop the webview needs (the app hangs with no window).
+    let app = app.clone();
+    thread::spawn(move || {
+        match WebviewWindowBuilder::new(&app, WORKSPACE_LABEL, WebviewUrl::App("griffin/index.html".into()))
             .title("G.R.I.F.F.I.N.")
             .inner_size(1280.0, 800.0)
             .min_inner_size(680.0, 480.0)
@@ -829,13 +837,16 @@ fn show_workspace(app: &AppHandle) {
             .visible(false)
             .build()
         {
-            Ok(window) => window,
-            Err(error) => {
-                eprintln!("workspace failed to open: {error}");
-                return;
+            Ok(window) => {
+                let next = app.clone();
+                let _ = app.run_on_main_thread(move || reveal_workspace(&next, &window));
             }
-        },
-    };
+            Err(error) => eprintln!("workspace failed to open: {error}"),
+        }
+    });
+}
+
+fn reveal_workspace(app: &AppHandle, window: &WebviewWindow) {
     set_dock(app, true);
     let _ = window.unminimize();
     let _ = window.show();
