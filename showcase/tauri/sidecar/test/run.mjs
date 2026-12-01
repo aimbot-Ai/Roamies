@@ -55,7 +55,7 @@ const order = [...FIRST.filter((f) => all.includes(f)), ...all.filter((f) => !FI
 for (const f of order) {
   // Each file gets its own home folder, so no test ever reads or migrates the real ~/.gg or ~/Roamies.
   const data = mkdtempSync(path.join(os.tmpdir(), 'roamies-test-'));
-  const r = spawnSync(process.execPath, [path.join(dir, f)], { stdio: 'inherit', env: { ...process.env, HOME: data, USERPROFILE: data } });
+  const r = spawnSync(process.execPath, [path.join(dir, f)], { stdio: 'inherit', env: { ...process.env, HOME: data, USERPROFILE: data, GRIFFIN_OWNER_FILE: '' } });
   rmSync(data, { recursive: true, force: true });
   if (r.status !== 0) { console.error(`\n${f} failed`); process.exit(r.status ?? 1); }
 }

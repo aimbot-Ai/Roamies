@@ -22,7 +22,7 @@ export async function startSidecar(t, { settings = {}, files = {}, env = {} } = 
 
   function launch() {
     const own = spawn(process.execPath, [fileURLToPath(new URL('../sidekick.mjs', import.meta.url))], {
-      env: { ...process.env, HOME: home, USERPROFILE: home, ROAMIES_DATA_DIR: home, GRIFFIN_MODEL_MODE: 'mock', ...env },
+      env: { ...process.env, HOME: home, USERPROFILE: home, ROAMIES_DATA_DIR: home, GRIFFIN_MODEL_MODE: 'mock', GRIFFIN_OWNER_FILE: '', GRIFFIN_SIMULATE_TIER: '', ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const closed = once(own, 'close');

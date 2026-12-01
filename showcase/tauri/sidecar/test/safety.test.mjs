@@ -571,3 +571,13 @@ console.log('safety loophole tests: passed');
     assert.match(checkRead(HOME, HOME, { recursive: true }).reason, /mdfind/);
   } finally { Object.defineProperty(process, 'platform', { value: real }); }
 }
+
+// Who owns this install (owner-file.mjs) is never a tool's to read, write or name.
+for (const p of ['~/Roamies/Data/owner.json', '/Users/ken/Roamies/Data/owner.json']) {
+  assert.equal(checkRead(p, HOME).level, BLOCK);
+  assert.equal(checkWrite(p, HOME, { exists: true }).level, BLOCK);
+  assert.equal(classifyCommand(`cp /tmp/x ${p}`, HOME).level, BLOCK);
+}
+assert.equal(classifyCommand('node owner-config.mjs enable --account me', HOME).level, BLOCK);
+assert.equal(classifyCommand('GRIFFIN_OWNER_IDS=local ls', HOME).level, BLOCK);
+assert.equal(classifyCommand('cat ~/Projects/owner.json', HOME).level, SAFE, 'a file of their own');

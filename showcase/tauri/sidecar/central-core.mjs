@@ -7,6 +7,9 @@ export const PROJECT_ACTIONS = Object.freeze(['read', 'create', 'update', 'delet
 // from { account, entitlements, projectId (null for none yet), action }.
 export const localProjectPolicy = () => true;
 
+/** Any policy, with the owner (unless previewing a plan) always allowed. Anyone else is up to the policy. */
+export const ownerMayAll = (policy) => (request) => request.entitlements.tier === 'owner' || policy(request);
+
 export function createCentralCore({ emit = () => {}, entitlementsOf = getEntitlements, policy = localProjectPolicy } = {}) {
   const mayAccess = (account, projectId, action) => {
     if (!isAccount(account) || !PROJECT_ACTIONS.includes(action)) return false;

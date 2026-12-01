@@ -132,5 +132,5 @@ test('the backend environment makes an owner', { timeout: 60_000 }, async (t) =>
   const app = await startSidecar(t, { env: { ...free, GRIFFIN_ACCOUNT_ID: 'mike', GRIFFIN_OWNER_IDS: 'mike' } });
   const { entitlements, usage } = await app.request('entitlements_get');
   assert.deepEqual(entitlements, getEntitlements(owner));
-  assert.deepEqual(usage, noopUsageMeter.windowStatus());
+  assert.deepEqual(usage, { ...noopUsageMeter.windowStatus(), unlimited: true }); // an owner's window says so (Step 36)
 });

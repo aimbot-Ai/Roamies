@@ -63,9 +63,10 @@ import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents, publishCoreEvent } from './app-events.mjs';
 import { coreActivity, toolActivity } from './cognitive-activity.mjs';
 import { createApprovals, createMeters, createSharedSettings } from './shared-state.mjs';
-import { createCentralCore } from './central-core.mjs';
+import { createCentralCore, localProjectPolicy, ownerMayAll } from './central-core.mjs';
 import { getEntitlements, resolveAccount } from './entitlements.mjs';
-import { noopUsageMeter as usageMeter } from './usage-meter.mjs';
+import { readOwnerConfig } from './owner-file.mjs';
+import { noopUsageMeter, withUnlimitedAccounts } from './usage-meter.mjs';
 import { createProjectIpc } from './project-ipc.mjs';
 import { createModeControl, createModeOptions, toolsFor } from './modes.mjs';
 import { createPlayback } from './playback.mjs';
@@ -1027,8 +1028,9 @@ let session = null;
 // The last conversation: it carries on until New conversation (old turns are folded into a summary, not cut off).
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
-const account = resolveAccount();
-const centralCore = createCentralCore({ emit: emitActivity });
+const account = resolveAccount(process.env, readOwnerConfig());
+const usageMeter = withUnlimitedAccounts(noopUsageMeter);
+const centralCore = createCentralCore({ emit: emitActivity, policy: ownerMayAll(localProjectPolicy) });
 // Chat or work (modes.mjs): the mode a turn started in holds until it ends.
 const openSession = (id) => (id == null ? session : [session, beforeIntro].find((s) => s?.id === id));
 const modes = createModeControl({
@@ -1930,7 +1932,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     coreContext = '';
     if (share) appEvents.publish('turn.finished', { outcome: stalled || lastFailed ? 'error' : controller.signal.aborted ? 'cancelled' : 'ok' }, turnId);
     busy = false; turnVoice = null; turnImage = null; turnMode = null;
-    usageMeter.record({ kind: 'turn', at: Date.now(), mode, accountId: account.id });
+    usageMeter.record({ kind: 'turn', at: Date.now(), mode, accountId: account.id }, account);
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
