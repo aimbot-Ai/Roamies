@@ -183,15 +183,14 @@
     }
     function frame(now) {
       requestAnimationFrame(frame);
-      const a = agent(), { listening, working, controlling, cursor, target, capsule } = state();
+      const a = agent(), { listening, working, controlling, cursor, target } = state();
       const speaking = !!R.voiceOut?.playing?.();
       const busy = listening || working || speaking;
       const tip = a?.pen?.held ? a.pen.tip : controlling ? target : null;
       crosshair.hidden = !tip;
       if (tip) crosshair.style.transform = `translate(${tip[0]}px, ${tip[1]}px)`;
-      // The capsule has its own sphere, so the two show together only for a permission indicator.
       const show = !R.game && (controlling || !menu.hidden || !!drag || privacy.eyes
-        || !appFocused && !capsule && (resting || busy || a?.visible));
+        || !appFocused && (resting || busy || a?.visible));
       root.hidden = !show;
       if (!show) {
         anchor = null;

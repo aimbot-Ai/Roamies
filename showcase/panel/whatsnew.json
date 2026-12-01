@@ -4,7 +4,7 @@
       "version": "0.1.53",
       "date": "2026-11-27",
       "items": [
-        { "kind": "new", "title": "Your own Fish voice", "text": "Paste a Fish Audio voice ID for each look under Speaking. Thanks Aiden-1092!" },
+        { "kind": "new", "title": "Your own Fish voice", "text": "Paste a Fish Audio voice ID under Speaking. Thanks Aiden-1092!" },
         { "kind": "new", "title": "Open files from answers", "text": "Files I find on your computer open with one click. Thanks pat-iphone!" },
         { "kind": "new", "title": "Hide recent activity", "text": "Switch off the Home list under General, and I stop keeping it. Thanks atewertfd!" },
         { "kind": "fixed", "title": "Search says what went wrong", "text": "A file search that fails says why, not that nothing matched. Thanks mattschwarz!" }
@@ -66,7 +66,6 @@
       "date": "2026-11-21",
       "items": [
         { "kind": "fixed", "title": "Voice on older PCs", "text": "Voice crashed at start on PCs without AVX2. It works now. Thanks Harry and waningeplayz!" },
-        { "kind": "fixed", "title": "New look, new name", "text": "After switching looks mid chat, I could still think I was the old one. Not anymore." },
         { "kind": "fixed", "title": "ChatGPT running out fast", "text": "ChatGPT gives me a small share of your plan at first. I now show you where to raise it." },
         { "kind": "fixed", "title": "Time to read", "text": "Cards and replies vanished too fast. They stay long enough to read now. Thanks!" },
         { "kind": "improved", "title": "Voice and cards in step", "text": "In a long explanation, my voice now stays on the card you're looking at." },
@@ -132,17 +131,13 @@
         { "kind": "new", "title": "Scheduled jobs", "text": "Ask me to do work at set times, like a news summary every weekday at 8." },
         { "kind": "new", "title": "Skills", "text": "Give me a skill's GitHub or skills.sh link to install it, or teach me one yourself." },
         { "kind": "new", "title": "Connections", "text": "Ask me to connect Linear, Notion and more. I find the server and ask first." },
-        { "kind": "improved", "title": "One Roamies folder", "text": "Your settings, memory and chats now sit in the Roamies folder in your home folder." }
+        { "kind": "improved", "title": "One data folder", "text": "Your settings, memory and chats now sit in one folder in your home folder." }
       ]
     },
     {
       "version": "0.1.42",
       "date": "2026-11-18",
       "items": [
-        { "kind": "new", "title": "Meet Ultren", "text": "A chrome machine with glowing eyes and a grand, dark wit. Try him in Appearance." },
-        { "kind": "new", "title": "Meet GlayOS", "text": "A one-eyed lab AI. Deadpan, clinical, and every task is a test." },
-        { "kind": "new", "title": "My face feels it", "text": "My face follows my voice: a grin when I'm glad, a frown when I'm sad." },
-        { "kind": "new", "title": "Each look talks its way", "text": "Every look has its own way of talking now, not just its own voice." },
         { "kind": "new", "title": "Subagents", "text": "A crew of specialists I hand background work to. Thanks ihabfawaqa-hue!" },
         { "kind": "new", "title": "Hybrid and backup models", "text": "Mix models, switch when one hits a limit, set effort per model. Thanks ihabfawaqa-hue!" },
         { "kind": "new", "title": "Speak in", "text": "Pick the language you talk in, so I hear Arabic and Hebrew. Thanks ihabfawaqa-hue!" },
@@ -260,7 +255,6 @@
       "items": [
         { "kind": "new", "title": "Gemini voices", "text": "I added Google's Gemini voices for Griffin to talk with. Pick one in Voice." },
         { "kind": "new", "title": "VoiceStudio voices", "text": "Got the VoiceStudio app? Griffin can now use its voices, right on your computer." },
-        { "kind": "new", "title": "Meet Rita X", "text": "I added a new look called Rita X. Try her out in Appearance." },
         { "kind": "fixed", "title": "Windows 11 tray icon stays put", "text": "Windows 11 kept hiding the icon. I pin it next to the clock now." }
       ]
     },

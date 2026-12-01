@@ -219,7 +219,7 @@
   const N = () => Roamie.notch;
   desktopControls = window.createGriffinDesktopControls?.({
     agent: getAgent,
-    state: () => ({ listening: hearing, working: responding, controlling: handsBusy, target: handsAt, cursor, capsule: !!Roamie.notch?.active }),
+    state: () => ({ listening: hearing, working: responding, controlling: handsBusy, target: handsAt, cursor }),
     send,
     onStop: () => { dropAutoListen(); Roamie.voiceOut?.stop(); },
   });

@@ -45,7 +45,7 @@
 .ah-row.fade { opacity: 0; transition: opacity .26s ease-out; }
 .ah-row.fade.shut { transition: grid-template-rows .18s var(--ease); }
 .ah-row-in { min-height: 0; overflow: hidden; }
-.ah-row + .ah-row .ah-row-in { border-top: 1px solid #0f2725; }
+.ah-row + .ah-row .ah-row-in { border-top: 1px solid #0f1a27; }
 .ah-line { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 8px 6px 8px 12px; }
 /* desktop.html pins every canvas (position: fixed, grab cursor): keep the minis in their row's flow. */
 .ah-mini, .ahs-mini { position: static; pointer-events: none; will-change: auto; }
@@ -84,8 +84,8 @@
 .ah-chip:hover, .ahs-chip:hover { background: #12393a; color: var(--ink); }
 .ah-chip:active, .ahs-chip:active { background: #164446; color: var(--ink); }
 .ah-chip.yes { background: var(--accent); color: #030812; box-shadow: none; }
-.ah-chip.yes:hover { background: #a6ffeb; color: #030812; }
-.ah-chip.yes:active { background: #5fe0c6; color: #030812; }
+.ah-chip.yes:hover { background: #a6e1ff; color: #030812; }
+.ah-chip.yes:active { background: #5fb5e0; color: #030812; }
 .ah-chip:focus-visible, .ahs-chip:focus-visible { outline: 2px solid #d6f7ff; outline-offset: 2px; clip-path: none; }
 .ah-chip:disabled, .ahs-chip:disabled { background: #0b2224; color: var(--ink-3); box-shadow: inset 0 0 0 1.5px var(--line-hi); cursor: default; }
 /* The made shelf: what one agent made, until it's closed. */
