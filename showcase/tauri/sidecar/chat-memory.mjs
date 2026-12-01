@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { knowledgeWords, writeJson } from './store.mjs';
@@ -130,13 +130,28 @@ const statKey = async (file) => {
   } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 };
 
-function diskIndex(dataDir) {
+function diskIndex(dataDir, limit) {
   const root = path.join(dataDir, 'sessions');
   const cache = path.join(dataDir, 'chat-search-v1');
   const locations = new Map();
   const bySession = new Map();
-  const nodes = new Map(), topics = new Map();
+  const nodes = new Map(), topics = new Map(), resident = new Map();
   let ready = false;
+
+  function remember(row) {
+    resident.delete(row.id);
+    resident.set(row.id, row);
+    if (resident.size > limit) resident.delete(resident.keys().next().value);
+    return row;
+  }
+
+  async function readRecord(name, fingerprint) {
+    let record;
+    try { record = JSON.parse(await fs.readFile(path.join(cache, name), 'utf8')); }
+    catch (error) { if (error.code && error.code !== 'ENOENT') throw error; }
+    return record?.version === indexVersion && record.fingerprint === fingerprint &&
+      Array.isArray(record.nodes) && record.checksum === hash(record.nodes) ? record : null;
+  }
 
   async function update(name) {
     const dirs = locations.get(name) ?? [root, path.join(root, 'archive', name.slice(0, -5))];
@@ -145,28 +160,24 @@ function diskIndex(dataDir) {
       await statKey(path.join(dir, name.replace(/\.json$/, '.folded.jsonl'))),
     ])));
     const file = path.join(cache, name);
-    let record = bySession.get(name);
+    let record = await readRecord(name, fingerprint);
     if (!record) {
-      try { record = JSON.parse(await fs.readFile(file, 'utf8')); }
-      catch (error) { if (error.code && error.code !== 'ENOENT') throw error; }
-    }
-    if (record?.version !== indexVersion || record.fingerprint !== fingerprint ||
-        !Array.isArray(record.nodes) || record.checksum !== hash(record.nodes)) {
-      const sessions = (await Promise.all(dirs.map((dir) => readSessions(dir, name)))).flat();
+      const sessions = (await Promise.all([...dirs].reverse().map((dir) => readSessions(dir, name)))).flat();
       const rows = [...new Map(buildNodes(sessions).map((node) => [node.id, node])).values()];
       record = { version: indexVersion, fingerprint, nodes: rows, checksum: hash(rows) };
       if (rows.length) await writeJson(file, record, { strict: true });
       else await fs.unlink(file).catch((error) => { if (error.code !== 'ENOENT') throw error; });
     }
-    for (const row of bySession.get(name)?.nodes ?? []) {
-      for (const term of nodes.get(row.id)?.terms ?? []) {
+    for (const id of bySession.get(name)?.ids ?? []) {
+      resident.delete(id);
+      for (const term of nodes.get(id)?.terms ?? []) {
         const posting = topics.get(term);
-        posting.delete(row.id);
+        posting.delete(id);
         if (!posting.size) topics.delete(term);
       }
-      nodes.delete(row.id);
+      nodes.delete(id);
     }
-    if (record.nodes.length) bySession.set(name, record);
+    if (record.nodes.length) bySession.set(name, { fingerprint, ids: record.nodes.map(({ id }) => id) });
     else bySession.delete(name);
     for (const row of record.nodes) {
       const { turns, ...summary } = row;
@@ -175,8 +186,20 @@ function diskIndex(dataDir) {
         if (!topics.has(term)) topics.set(term, new Set());
         topics.get(term).add(row.id);
       }
-      nodes.set(row.id, { row, summary, terms, text: turns.map((turn) => turn.text).join('\n').normalize('NFKC').toLowerCase() });
+      nodes.set(row.id, { name, summary, terms, text: turns.map((turn) => turn.text).join('\n').normalize('NFKC').toLowerCase() });
     }
+  }
+
+  async function get(id) {
+    if (resident.has(id)) return remember(resident.get(id));
+    const entry = nodes.get(id);
+    if (!entry) return null;
+    const { name } = entry;
+    const session = bySession.get(name);
+    const record = await readRecord(name, session.fingerprint);
+    if (nodes.get(id) !== entry) return null;
+    const row = record?.nodes.find((node) => node.id === id);
+    return row ? remember(row) : null;
   }
 
   return async (changed) => {
@@ -196,7 +219,7 @@ function diskIndex(dataDir) {
     } else {
       for (const id of changed) if (sessionName.test(`${id}.json`)) await update(`${id}.json`);
     }
-    return { nodes, topics };
+    return { nodes, topics, get, ids: (id) => bySession.get(`${id}.json`)?.ids ?? [] };
   };
 }
 
@@ -221,7 +244,8 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
   const hotLimit = Number.isSafeInteger(activeNodes) && activeNodes > 0 ? activeNodes : MAX_NODES;
   let revision = 0, current, queued = Promise.resolve();
   const changed = new Set();
-  const refresh = dataDir && diskIndex(dataDir);
+  const cursorEpoch = randomUUID();
+  const refresh = dataDir && diskIndex(dataDir, hotLimit);
   const invalidate = (id = null) => { revision++; changed.add(id); current = null; };
   async function index() {
     const rev = revision;
@@ -249,7 +273,7 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
     if (!words.length) return { items: [] };
     const data = await index();
     const { searchable, rev } = data;
-    const token = hash([rev, words, from, to]);
+    const token = hash([cursorEpoch, rev, words, from, to]);
     const offset = cursor == null ? 0 : Number(String(cursor).split('.')[1]);
     if (!Number.isSafeInteger(offset) || offset < 0 || (cursor != null && cursor !== `${token}.${offset}`)) {
       return { items: [], errorCode: 'stale_cursor' };
@@ -271,7 +295,15 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
   async function get(id) {
     const { hot, searchable, rev, disk } = await index();
     if (disk) {
-      const row = disk.nodes.get(id)?.row;
+      const row = await disk.get(id);
+      if (rev !== revision) return get(id);
+      const name = disk.nodes.get(id)?.name;
+      if (!row && name) {
+        invalidate(name.slice(0, -5));
+        const refreshed = (await index()).disk;
+        const repaired = await refreshed.get(id);
+        return repaired ? connectTopics(repaired, refreshed) : null;
+      }
       return row ? connectTopics(row, disk) : null;
     }
     if (hot.has(id)) return hot.get(id);
@@ -288,5 +320,7 @@ export function createChatMemory(load, { dataDir, activeNodes = Number(process.e
     return [...rows.values()].map(({ summary }) => summary)
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).slice(0, limit);
   }
-  return { search, get, recent, invalidate, async update(id) { invalidate(id); await index(); } };
+  return { search, get, recent, invalidate,
+    async conversationNodeIds(id) { return (await index()).disk?.ids(id) ?? []; },
+    async update(id) { invalidate(id); await index(); } };
 }

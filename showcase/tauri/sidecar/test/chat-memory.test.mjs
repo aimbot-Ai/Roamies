@@ -91,7 +91,7 @@ assert.equal(changes, 2);
 assert.equal((await loadChatSessions(store.DIR))[0].folded.length, 2);
 const newer = { ...saved, id: '29991231-235959-abcdef', messages: [user('Store latest design notes')] };
 await store.saveSession(newer);
-const archived = createChatMemory(null, { dataDir: store.DIR });
+const archived = createChatMemory(null, { dataDir: store.DIR, activeNodes: 1 });
 const invalidate = store.onSessionChange(archived.update);
 const before = (await archived.search({ query: 'design notes' })).items.find((row) => row.contextRefs[0].id === saved.id);
 const latest = (await archived.search({ query: 'store latest' })).items[0];
@@ -126,9 +126,20 @@ const shard = path.join(store.DIR, 'chat-search-v1', `${saved.id}.json`);
 await fs.writeFile(shard, '{broken');
 assert.equal((await reopened().search({ query: 'second copy' })).items.length, 1);
 assert.equal(JSON.parse(await fs.readFile(shard, 'utf8')).version, 1);
+const cold = reopened();
+const coldNode = (await cold.search({ query: 'second copy' })).items[0];
+await fs.writeFile(shard, '{broken while running');
+assert.equal((await cold.get(coldNode.id)).turns[0].text, 'Second copy');
+assert.equal(JSON.parse(await fs.readFile(shard, 'utf8')).version, 1);
 assert.equal((await archived.search({ query: 'second copy' })).items.length, 1);
 await store.saveSession(saved);
-await store.deleteSession(saved.id);
+const nodeIds = await archived.conversationNodeIds(saved.id);
+const fact = await store.addFact('A linked fact', {
+  relationships: [{ type: 'mentioned_in', targetType: 'node', targetId: nodeIds[0] }],
+});
+assert.equal(fact.relationships.length, 1);
+await store.deleteSession(saved.id, { nodeIds });
+assert.deepEqual(store.listFacts().find(({ id }) => id === fact.id).relationships, []);
 await store.saveSession(saved); // A delayed writer cannot restore an explicitly deleted session.
 assert.equal(await archived.get(before.id), null);
 assert.deepEqual((await archived.get(latest.id)).connections, []);

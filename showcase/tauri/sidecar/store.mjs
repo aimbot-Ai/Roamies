@@ -167,7 +167,7 @@ export function pruneSessions({ activeSessions, onError = (error) => console.err
 }
 
 /** Explicit deletion removes every copy of the session and its folded turns. */
-export function deleteSession(id) {
+export function deleteSession(id, { nodeIds = [] } = {}) {
   const name = `${id}.json`;
   if (!SESSION_FILE.test(name)) return Promise.resolve(false);
   return withSessions(async () => {
@@ -175,7 +175,7 @@ export function deleteSession(id) {
       for (const dir of [SESSIONS, ...await archiveDirs(id)]) await removeSessionFiles(dir, name);
     } finally { await sessionsChanged(id); }
     deletedSessions.add(id);
-    await unlinkConversationFacts(id);
+    await unlinkConversationFacts(id, new Set(nodeIds));
     return true;
   });
 }
@@ -632,10 +632,10 @@ function unlinkRelatedFacts(id) {
   }
 }
 
-async function unlinkConversationFacts(id) {
+async function unlinkConversationFacts(id, nodeIds) {
   let changed = false;
   const withoutConversation = (source) => {
-    if (source?.sessionId !== id) return source;
+    if (source?.sessionId !== id && !nodeIds.has(source?.nodeId)) return source;
     const { sessionId, nodeId, ...rest } = source;
     changed = true;
     return rest;
@@ -643,9 +643,11 @@ async function unlinkConversationFacts(id) {
   for (const fact of loadMemory().facts) {
     fact.source = withoutConversation(fact.source);
     for (const entry of fact.corrections?.history ?? []) entry.source = withoutConversation(entry.source);
-    if (fact.relationships?.some((edge) => edge.id === id || edge.targetId === id)) {
-      fact.relationships = fact.relationships.filter((edge) => edge.id !== id && edge.targetId !== id);
-      changed = true;
+    if (fact.relationships) {
+      const remaining = fact.relationships.filter((edge) =>
+        edge.id !== id && edge.targetId !== id && !nodeIds.has(edge.targetId) && !nodeIds.has(edge.nodeId));
+      changed ||= remaining.length !== fact.relationships.length;
+      fact.relationships = remaining;
     }
   }
   if (changed) await saveMemory({ purge: true });

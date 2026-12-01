@@ -3204,7 +3204,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const reply = (result) => appEvents.send(m.source, { type: 'chat_session_delete_result', requestId: m.requestId, ...result });
     if (busy || onboarding) { reply({ errorCode: 'busy' }); return; }
     if (session?.id === m.sessionId) { dropLearn(); freshSession(); }
-    deleteSession(m.sessionId).then((deleted) => {
+    chatMemory.conversationNodeIds(m.sessionId).catch(() => [])
+      .then((nodeIds) => deleteSession(m.sessionId, { nodeIds })).then((deleted) => {
       if (deleted) { syncSoon(); menu(); }
       reply({ deleted });
     }, () => reply({ errorCode: 'memory_unavailable' }));
