@@ -35,6 +35,17 @@
 //   escalation is open and the approved report and notes are on disk through store.mjs; then the Core kills the worker
 //   and wipes its workspace. Expiry, revocation and the emergency stop never wait for that: they kill and wipe at once,
 //   and the Speaker can still read the captured result afterwards (review_packet) and close the record.
+// - The model broker (Milestone 4): a 'reasoning' assignment's worker reasons with a local model it can never reach
+//   itself (its sandbox has no network at all). It asks the Core ('reason'), and the Core calls the model adapter
+//   (neuron-model.mjs, loopback Ollama) from this process, outside the sandbox, only after the same credential, identity,
+//   assignment, expiry, revocation, channel and phase checks as any other request, and only within the assignment's
+//   explicit model budget (calls and tokens, separately for the worker and the Speaker, one call in flight at a time).
+//   The Speaker's live review goes the same way ('judge'): the Core builds the review prompt itself from the captured,
+//   Core-verified citations only, so the model judges exactly what was verified, and records the verdict on its own
+//   records; a 'supported' report needs that recorded verdict. When the assignment expires, is revoked, is stopped or
+//   its worker is gone while the model is answering, the Core aborts the HTTP request (AbortController) and ALWAYS
+//   discards whatever comes back late: it is never delivered, never recorded as a verdict, never accepted as a result,
+//   and the discard is in the audit log.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -45,6 +56,7 @@ import { neuronPrincipal } from './central-core.mjs';
 import { dataPaths } from './datadir.mjs';
 import { redact } from './diagnostics.mjs';
 import { decide, excerptOf, linesOf, MAX_EVIDENCE, scanFile, supports } from './neuron-evidence.mjs';
+import { judgeMessages, MAX_ANSWER, parseJudgement } from './neuron-reasoning.mjs';
 import { cleanupSandbox, DEFAULT_MEMORY_MB, DEFAULT_SANDBOX_ROOT, prepareSandbox, sandboxHelper, spawnInSandbox, sweepSandboxes } from './neuron-sandbox.mjs';
 import { BLOCK, checkRead as safetyCheckRead } from './safety.mjs';
 import { readJson, writeJson } from './store.mjs';
@@ -64,8 +76,16 @@ export const MAX_TTL_MS = 15 * 60_000;
 const MAX_FILES = 32;
 const MAX_FILE_BYTES = 2 << 20;
 const MAX_REFS = 200;
-const OPS = new Set(['hello', 'read', 'checkpoint', 'result', 'ack']);
-const SPEAKER_ACTIONS = new Set(['brief', 'review_packet', 'verify_claim', 'read_lines', 'instruct', 'escalate', 'save_report', 'accept_handoff', 'close']);
+const OPS = new Set(['hello', 'read', 'checkpoint', 'result', 'ack', 'reason']);
+const SPEAKER_ACTIONS = new Set(['brief', 'review_packet', 'verify_claim', 'read_lines', 'judge', 'instruct', 'escalate', 'save_report', 'accept_handoff', 'close']);
+const KINDS = new Set(['evidence', 'reasoning']);
+// Per assignment, separately for the worker and the Speaker: a worker can't loop on the model, and neither can review.
+export const DEFAULT_MODEL_BUDGET = Object.freeze({ worker: Object.freeze({ maxCalls: 4, maxTokens: 32_000 }), speaker: Object.freeze({ maxCalls: 4, maxTokens: 16_000 }) });
+const MAX_MODEL_CALLS = 16;
+const MAX_MODEL_TOKENS = 200_000;
+const MAX_PER_CALL_TOKENS = 2048;
+const MAX_PROMPT_CHARS = 64_000;
+export const REVIEW_MODES = Object.freeze({ fixed: 'fixed-checks', live: 'live-model' });
 const AFTER_END = new Set(['review_packet', 'close']); // what a Speaker may still do once the Core has ended the worker
 // Keys that would widen what a worker may do. The Speaker has no such power: any request carrying one is refused.
 const WIDENING = ['allowedFiles', 'addFiles', 'ttlMs', 'expiresAt', 'mode', 'grant', 'permissions', 'write', 'exec', 'network', 'cues'];
@@ -75,6 +95,8 @@ const OUTCOMES = new Set(['supported', 'unresolved', 'aborted']);
 const SUPERVISED = Symbol('supervised');
 const WORKER = fileURLToPath(new URL('./neuron-worker.mjs', import.meta.url));
 const WORKER_LIBS = [fileURLToPath(new URL('./neuron-evidence.mjs', import.meta.url))];
+const REASONER = fileURLToPath(new URL('./neuron-reason-worker.mjs', import.meta.url));
+const REASONER_LIBS = [fileURLToPath(new URL('./neuron-reasoning.mjs', import.meta.url)), ...WORKER_LIBS];
 const PERMISSION_FLAG = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
 const MAX_LINE = 1 << 20; // one broker message; a worker that sends more without a newline is cut off
 const OS_SANDBOXES = new Set(['appcontainer', 'none']);
@@ -162,6 +184,11 @@ export function createNeuronCore({
   sandboxLauncher = sandboxHelper(),
   sandboxRoot = DEFAULT_SANDBOX_ROOT,
   workerMemoryMb = DEFAULT_MEMORY_MB,
+  // Milestone 4: the local model the Core brokers for 'reasoning' assignments (neuron-model.mjs, or a test double).
+  model = null,
+  reasonerPath = REASONER,
+  reasonerLibs = REASONER_LIBS,
+  modelCallTimeoutMs = 240_000,
   onEvent = () => {},
 } = {}) {
   if (!OS_SANDBOXES.has(osSandbox)) throw new NeuronError('bad_option', `osSandbox must be one of ${[...OS_SANDBOXES].join(', ')}`);
@@ -174,6 +201,7 @@ export function createNeuronCore({
   let speaker = null; // the one permanent Speaker: { speakerId, credentialHash, principal, assignmentId, onReport }
   const speakerPrincipals = new WeakSet();
   let markSeq = 0;
+  let modelSeq = 0;
   const reportFile = (assignmentId) => path.join(dir, 'workforce', 'reports', `${assignmentId}.json`);
   const checkpointFile = (assignmentId) => path.join(dir, 'checkpoints', `${assignmentId}.json`);
   const auditFile = path.join(dir, 'audit.json');
@@ -200,6 +228,7 @@ export function createNeuronCore({
   const publicAssignment = (a) => ({
     assignmentId: a.assignmentId, neuronId: a.neuronId, goal: a.goal, question: a.question, candidates: [...a.candidates], cues: [...a.cues],
     allowedFiles: a.files.map((f) => f.canonical), mode: a.mode, issuedAt: a.issuedAt, expiresAt: a.expiresAt, revoked: a.revoked,
+    ...(a.kind === 'reasoning' ? { kind: a.kind, activeQuestion: a.activeQuestion, modelBudget: structuredClone(a.modelBudget), model: modelInfo() } : {}),
     ...(a.supervisor ? { supervisor: a.supervisor, phase: a.phase, scope: a.scope.map((f) => f.canonical), claim: [...a.claim] } : {}),
   });
 
@@ -227,6 +256,7 @@ export function createNeuronCore({
     credentials.delete(a.assignmentId);
     clearTimeout(a.timer);
     audit('revoke', { neuronId: a.neuronId, assignmentId: a.assignmentId, reason });
+    abortModelCalls(a, reason);
     if (a.supervisor && a.phase !== 'closed') {
       a.phase = 'closed';
       a.closedReason = reason;
@@ -266,16 +296,42 @@ export function createNeuronCore({
 
   // ---------- assignments ----------
 
-  function assign(neuronId, { goal, question, candidates, cues, allowedFiles, ttlMs = defaultTtlMs } = {}) {
+  /** The per-assignment model budget: the Core's defaults, or a smaller/explicit one, never above the Core's maxima. */
+  function budgetOf(requested) {
+    if (requested === undefined) return structuredClone(DEFAULT_MODEL_BUDGET);
+    if (!isPlain(requested) || Object.keys(requested).some((k) => k !== 'worker' && k !== 'speaker')) return null;
+    const out = {};
+    for (const who of ['worker', 'speaker']) {
+      const r = requested[who] ?? DEFAULT_MODEL_BUDGET[who];
+      if (!isPlain(r) || !Number.isInteger(r.maxCalls) || !Number.isInteger(r.maxTokens) || r.maxCalls < 0 || r.maxTokens < 0) return null;
+      out[who] = { maxCalls: Math.min(r.maxCalls, MAX_MODEL_CALLS), maxTokens: Math.min(r.maxTokens, MAX_MODEL_TOKENS) };
+    }
+    return out;
+  }
+
+  function assign(neuronId, { kind = 'evidence', goal, question, candidates, cues, allowedFiles, ttlMs = defaultTtlMs, modelBudget } = {}) {
     const n = neurons.get(neuronId);
     const fail = (code, message) => { audit('deny', { op: 'assign', neuronId: n ? neuronId : null, reason: code }); throw new NeuronError(code, message); };
     if (!n) fail('unknown_neuron');
     if (!slotFor(n.slot).slot) fail('reserved_role');
     if (n.run) fail('busy', 'this Neuron is still running');
     if ([...assignments.values()].some((a) => a.neuronId === neuronId && !a.revoked && now() < a.expiresAt)) fail('busy', 'this Neuron already holds a live assignment');
+    if (!KINDS.has(kind)) fail('bad_assignment', 'unknown kind');
     if (!isText(goal, 500) || !isText(question, 500)) fail('bad_assignment', 'goal and question are required');
-    if (!Array.isArray(candidates) || !candidates.length || candidates.length > 20 || !candidates.every((c) => isText(c, 64))) fail('bad_assignment', 'candidates are required');
-    if (!Array.isArray(cues) || !cues.length || cues.length > 20 || !cues.every((c) => isText(c, 64))) fail('bad_assignment', 'cues are required');
+    let budget = null;
+    if (kind === 'reasoning') {
+      // A free-text question answered from the files with the brokered model: no candidate list, no keyword cues.
+      if ((candidates ?? []).length || (cues ?? []).length) fail('bad_assignment', 'a reasoning assignment has no candidates or cues');
+      if (!model || typeof model.chat !== 'function') fail('model_unavailable', 'no local model is configured for the Core');
+      budget = budgetOf(modelBudget);
+      if (!budget) fail('bad_assignment', 'bad model budget');
+      candidates = [];
+      cues = [];
+    } else {
+      if (modelBudget !== undefined) fail('bad_assignment', 'only reasoning assignments use the model');
+      if (!Array.isArray(candidates) || !candidates.length || candidates.length > 20 || !candidates.every((c) => isText(c, 64))) fail('bad_assignment', 'candidates are required');
+      if (!Array.isArray(cues) || !cues.length || cues.length > 20 || !cues.every((c) => isText(c, 64))) fail('bad_assignment', 'cues are required');
+    }
     if (!Array.isArray(allowedFiles) || !allowedFiles.length || allowedFiles.length > MAX_FILES) fail('bad_allowlist', 'one to 32 files');
     let files;
     let coreDir = path.resolve(dir);
@@ -286,9 +342,12 @@ export function createNeuronCore({
     const credential = randomBytes(32).toString('base64url');
     const issuedAt = now();
     const a = {
-      assignmentId: randomUUID(), neuronId, goal, question, candidates: [...candidates], cues: [...cues], files, mode: 'read',
+      assignmentId: randomUUID(), neuronId, kind, goal, question, candidates: [...candidates], cues: [...cues], files, mode: 'read',
       issuedAt, expiresAt: issuedAt + ttl, revoked: false, revokedReason: null,
       credentialHash: sha(credential).toString('hex'), checkpointSeq: 0, completed: null, timer: null,
+      // The model broker's records: budget, usage, the calls in flight (to abort), every call's outcome, review verdicts.
+      activeQuestion: question, modelBudget: budget, inflight: new Set(), judgements: [], modelLog: [],
+      modelUsage: { worker: { calls: 0, tokens: 0 }, speaker: { calls: 0, tokens: 0 } },
     };
     a.allowed = new Map(files.map((f) => [f.canonical, f]));
     a.scope = files; // what the current run may read: the allowlist, or a subset of it the Speaker narrowed to
@@ -365,7 +424,89 @@ export function createNeuronCore({
     if (a.supervisor && a.phase !== 'working') return deny('bad_phase', ids);
     if (op === 'read') return read(a, request.file, ids);
     if (op === 'checkpoint') return checkpoint(a, n, request, ids);
+    if (op === 'reason') {
+      if (a.kind !== 'reasoning') return deny('no_model_access', ids);
+      const run = n.run;
+      return modelCall(a, 'worker', request, ids, () => (n.run !== run || run.stopped ? 'worker_gone' : a.supervisor && a.phase !== 'working' ? 'bad_phase' : null));
+    }
     return result(a, n, request, ids);
+  }
+
+  // ---------- the model broker ----------
+
+  const modelInfo = () => (model ? { id: String(model.id), label: String(model.label ?? ''), disclaimer: String(model.disclaimer ?? ''), demo: model.demo === true, provider: String(model.provider ?? '') } : null);
+
+  /** Aborts an assignment's in-flight model calls (all, or one side's); whatever they return later is discarded. */
+  function abortModelCalls(a, reason, who = null) {
+    for (const call of a.inflight ?? []) {
+      if (who && call.who !== who) continue;
+      if (call.discarded) continue;
+      call.discarded = reason;
+      try { call.controller.abort(new Error(reason)); } catch { /* already aborted */ }
+      audit('model_abort', { op: `model_${call.who}`, neuronId: a.neuronId, assignmentId: a.assignmentId, reason: `call ${call.id}: ${reason}` });
+      onEvent({ type: 'model', phase: 'aborted', assignmentId: a.assignmentId, who: call.who, callId: call.id, reason });
+    }
+  }
+
+  /**
+   * One brokered model call for a worker or the Speaker. The caller has already been checked (credential, identity,
+   * live assignment, channel/phase). Enforced here: a model is configured, one call in flight per side, the side's
+   * call and token budget, prompt size. After the model answers, everything is checked again: if the assignment ended
+   * (expired, revoked, emergency stop), the call was aborted, or `stillValid` says the caller is gone, the answer is
+   * discarded, logged, and never returned.
+   */
+  async function modelCall(a, who, { purpose, system, user, maxTokens }, ids, stillValid = () => null) {
+    if (!model) return deny('model_unavailable', ids);
+    const budget = a.modelBudget[who];
+    const usage = a.modelUsage[who];
+    if ([...a.inflight].some((c) => c.who === who)) return deny('model_busy', ids);
+    if (!isText(system, 8000) || !isText(user, MAX_PROMPT_CHARS) || (purpose !== undefined && !isText(purpose, 40))) return deny('model_bad_request', ids);
+    const estimate = Math.ceil((system.length + user.length) / 4);
+    const remaining = budget.maxTokens - usage.tokens;
+    if (usage.calls >= budget.maxCalls || remaining <= estimate) return deny('model_budget_exhausted', ids);
+    usage.calls += 1;
+    const call = { id: ++modelSeq, who, controller: new AbortController(), discarded: null };
+    const outTokens = Math.max(16, Math.min(Number.isInteger(maxTokens) ? maxTokens : 1024, MAX_PER_CALL_TOKENS, remaining - estimate));
+    a.inflight.add(call);
+    const started = Date.now();
+    audit('model_call', { ...ids, reason: `call ${call.id} (${who} ${usage.calls}/${budget.maxCalls}) ${redact(String(purpose ?? 'reason')).slice(0, 40)} -> ${model.id}` });
+    onEvent({ type: 'model', phase: 'called', assignmentId: a.assignmentId, who, callId: call.id, purpose: purpose ?? 'reason' });
+    const timer = setTimeout(() => call.controller.abort(new Error('model_timeout')), modelCallTimeoutMs);
+    timer.unref?.();
+    let out = null;
+    let error = null;
+    try {
+      out = await model.chat({ system, user, maxTokens: outTokens, signal: call.controller.signal, purpose: purpose ?? 'reason', who });
+    } catch (e) {
+      error = e;
+    } finally {
+      clearTimeout(timer);
+      a.inflight.delete(call);
+    }
+    const ms = Date.now() - started;
+    const late = call.discarded ?? liveAssignment(a) ?? stillValid();
+    if (late) {
+      // The discard rule: an answer (or error) that comes back after the assignment ended is dropped, whatever it says.
+      a.modelLog.push({ callId: call.id, who, purpose: purpose ?? 'reason', outcome: 'discarded', reason: late, ms });
+      audit('model_discard', { ...ids, reason: `call ${call.id}: late ${error ? 'error' : 'response'} discarded (${late})` });
+      onEvent({ type: 'model', phase: 'discarded', assignmentId: a.assignmentId, who, callId: call.id, reason: late, late: error ? 'error' : 'response' });
+      return { ok: false, error: liveAssignment(a) ?? late };
+    }
+    const text = out?.text;
+    if (error || typeof text !== 'string') {
+      const reason = call.controller.signal.aborted ? 'model_timeout' : 'model_error';
+      a.modelLog.push({ callId: call.id, who, purpose: purpose ?? 'reason', outcome: reason, ms });
+      audit('model_error', { ...ids, reason: `call ${call.id}: ${reason} ${redact(String(error?.code ?? error?.message ?? 'no text')).slice(0, 120)}` });
+      onEvent({ type: 'model', phase: 'error', assignmentId: a.assignmentId, who, callId: call.id, reason });
+      return { ok: false, error: reason };
+    }
+    const promptTokens = Number.isFinite(out.promptTokens) && out.promptTokens > 0 ? out.promptTokens : estimate;
+    const outputTokens = Number.isFinite(out.outputTokens) && out.outputTokens > 0 ? out.outputTokens : Math.ceil(text.length / 4);
+    usage.tokens += promptTokens + outputTokens;
+    a.modelLog.push({ callId: call.id, who, purpose: purpose ?? 'reason', outcome: 'delivered', promptTokens, outputTokens, ms });
+    audit('model_result', { ...ids, reason: `call ${call.id}: delivered to ${who} (${promptTokens}+${outputTokens} tokens, ${ms} ms)` });
+    onEvent({ type: 'model', phase: 'delivered', assignmentId: a.assignmentId, who, callId: call.id });
+    return { ok: true, data: { text: text.slice(0, 32_000), model: model.id, usage: { ...usage }, budget: { ...budget } } };
   }
 
   /** The allowlist decision for one requested path: its exact canonical form must be on the assignment's list. */
@@ -420,6 +561,7 @@ export function createNeuronCore({
     const lines = cache.get(ref.file);
     if (ref.line > lines.length) return 'reference_line_missing';
     if (ref.excerpt !== excerptOf(lines[ref.line - 1]) || !ref.excerpt) return 'reference_excerpt_mismatch';
+    if (a.kind === 'reasoning') return null; // quote verification only; whether it proves the answer is the Speaker's review
     if (!a.candidates.includes(candidate) || !supports(candidate, lines[ref.line - 1], a.cues)) return 'reference_unsupported';
     return null;
   }
@@ -497,6 +639,7 @@ export function createNeuronCore({
 
   async function result(a, n, request, ids) {
     if (a.supervisor) return supervisedResult(a, n, request, ids);
+    if (a.kind === 'reasoning') return deny('supervised_only', ids); // a reasoning answer is never accepted unreviewed
     const { answer, evidence } = request;
     if (answer === null) return finish(a, n, ids, 'failed', 'no_evidence');
     if (!a.candidates.includes(answer)) return deny('result_unknown_answer', ids);
@@ -522,14 +665,15 @@ export function createNeuronCore({
       if (!['unsupported', 'unclear'].includes(status)) problem = 'result_bad_status';
       else if (!Array.isArray(evidence) || evidence.length) problem = 'result_bad_evidence';
       else captured = { kind: status, answer: null, evidence: [], notes: note };
-    } else if (!a.claim.includes(answer)) problem = 'result_unknown_answer';
+    } else if (a.kind === 'reasoning' ? !isText(answer, MAX_ANSWER) || status !== 'supported' : !a.claim.includes(answer)) problem = 'result_unknown_answer';
     else if (!Array.isArray(evidence) || !evidence.length || evidence.length > MAX_EVIDENCE) problem = 'result_bad_evidence';
     else {
       const cache = new Map();
       for (const ref of evidence) if ((problem = verifyReference(a, ref, cache, answer))) break;
       if (!problem) captured = { kind: 'answer', answer, evidence: evidence.map(({ file, line, excerpt }) => ({ file, line, excerpt })), verified: true, notes: note };
     }
-    if (problem) captured = { kind: 'core_rejected', answer: null, evidence: [], reason: problem, claimed: typeof answer === 'string' ? answer.slice(0, 64) : null, notes: note };
+    if (problem) captured = { kind: 'core_rejected', answer: null, evidence: [], reason: problem, claimed: typeof answer === 'string' ? redact(answer).slice(0, a.kind === 'reasoning' ? MAX_ANSWER : 64) : null, notes: note };
+    if (a.kind === 'reasoning' && captured.kind === 'answer') captured.answer = redact(captured.answer);
     captured.pass = a.reports.length + 1;
     captured.at = now();
     a.captured = captured;
@@ -582,6 +726,8 @@ export function createNeuronCore({
     n.run = null;
     run.stopped = true;
     run.endReason = reason;
+    const a = assignments.get(run.assignmentId);
+    if (a) abortModelCalls(a, reason, 'worker'); // the worker is going: whatever its model call returns is discarded
     kill(run);
     setState(n, state, state === 'completed' ? null : reason);
     // The run is over once its process is gone, not when it's been asked to go.
@@ -611,8 +757,10 @@ export function createNeuronCore({
   /** Starts the worker process: inside the OS sandbox (Windows) or as a plain child, Node's permission model either way. */
   function launch(a) {
     const permission = (files) => (nodePermission ? [PERMISSION_FLAG, ...files.map((f) => `--allow-fs-read=${f}`)] : []);
+    // The reasoning worker is a different script, in the same sandbox with the same (lack of) capabilities.
+    const [mainScript, ...libs] = a.kind === 'reasoning' ? [reasonerPath, ...reasonerLibs] : [workerPath, ...workerLibs];
     if (osSandbox === 'appcontainer') {
-      const sb = prepareSandbox({ helper: sandboxLauncher, root: sandboxRoot, files: [workerPath, ...workerLibs], recordsDir: sandboxRecords });
+      const sb = prepareSandbox({ helper: sandboxLauncher, root: sandboxRoot, files: [mainScript, ...libs], recordsDir: sandboxRecords });
       // The worker loads its scripts from its own workspace. --preserve-symlinks keeps Node from resolving their real
       // path by walking up from C:\, which the AppContainer may not even look at.
       const args = ['--preserve-symlinks', '--preserve-symlinks-main', ...permission(sb.files), sb.files[0]];
@@ -624,7 +772,7 @@ export function createNeuronCore({
       }
     }
     const env = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {};
-    const child = spawn(process.execPath, [...permission([workerPath, ...workerLibs]), workerPath], { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
+    const child = spawn(process.execPath, [...permission([mainScript, ...libs]), mainScript], { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
     return { child, sandbox: null };
   }
 
@@ -681,6 +829,7 @@ export function createNeuronCore({
       n.run = null;
       run.stopped = true;
       run.endReason = 'worker_exited';
+      abortModelCalls(a, 'worker_exited', 'worker');
       kill(run);
       audit('fail', { neuronId: a.neuronId, assignmentId, reason });
       if (a.supervisor) revoke(a, 'worker_exited'); // supervised runs never resume: fail closed
@@ -710,9 +859,10 @@ export function createNeuronCore({
     child.on('exit', (code, signal) => lost(`worker_exited ${code ?? signal}`));
     child.on('error', (e) => lost(`worker_error ${e.code ?? 'unknown'}`));
     send({
-      type: 'start', credential: credentials.get(assignmentId), neuronId: a.neuronId, assignmentId, goal: a.goal, question: a.question,
+      type: 'start', credential: credentials.get(assignmentId), neuronId: a.neuronId, assignmentId, kind: a.kind, goal: a.goal, question: a.activeQuestion,
       candidates: a.claim, cues: a.cues, files: a.scope.map((f) => f.canonical), checkpoint, stepDelayMs,
       ...(a.supervisor ? { supervised: true, steps: a.steps } : {}),
+      ...(a.kind === 'reasoning' ? { modelBudget: structuredClone(a.modelBudget.worker) } : {}),
     });
     return done;
   }
@@ -790,6 +940,8 @@ export function createNeuronCore({
       phase: a.phase, closedReason: a.closedReason ?? null, expiresAt: a.expiresAt, captured: structuredClone(a.captured), reports: structuredClone(a.reports),
       history: structuredClone(a.lastProgress), escalation: structuredClone(a.escalation), decisions: structuredClone(a.decisions),
       saved: structuredClone(a.saved), timeline: structuredClone(a.timeline),
+      kind: a.kind, activeQuestion: a.activeQuestion, judgements: structuredClone(a.judgements),
+      ...(a.kind === 'reasoning' ? { model: modelInfo(), modelBudget: structuredClone(a.modelBudget), modelUsage: structuredClone(a.modelUsage) } : {}),
     };
   }
 
@@ -808,6 +960,10 @@ export function createNeuronCore({
   const baseRecord = (a) => ({
     version: 1, kind: 'workforce_report', assignmentId: a.assignmentId, speakerId: speaker.speakerId, neuronId: a.neuronId,
     goal: a.goal, question: a.question, approvedFiles: a.files.map((f) => f.canonical), scopeFiles: a.scope.map((f) => f.canonical),
+    ...(a.kind === 'reasoning' ? {
+      task: 'reasoning', activeQuestion: a.activeQuestion, model: modelInfo(), modelBudget: structuredClone(a.modelBudget),
+      modelUsage: structuredClone(a.modelUsage), modelCalls: structuredClone(a.modelLog),
+    } : {}),
   });
 
   /** Every Speaker request. Unauthorized until the Core has checked who sent it, that it holds this live assignment,
@@ -853,7 +1009,28 @@ export function createNeuronCore({
       return { ok: true, data: { scope: scope.map((f) => f.canonical), steps: [...a.steps] } };
     }
 
+    if (action === 'judge') {
+      // The Speaker's live-model review. The Core builds the prompt from the captured answer and its Core-verified
+      // citations (re-verified now), so the model judges exactly what was verified; the verdict goes on the Core's records.
+      if (a.kind !== 'reasoning') return deny('no_model_access', ids);
+      if (a.phase !== 'review' || a.captured?.kind !== 'answer') return deny('bad_phase', ids);
+      const c = a.captured;
+      const cache = new Map();
+      for (const ref of c.evidence) { const problem = verifyReference(a, ref, cache); if (problem) return deny(problem, ids); }
+      const pass = c.pass;
+      const r = await modelCall(a, 'speaker', { purpose: 'review', ...judgeMessages({ question: a.activeQuestion, answer: c.answer, evidence: c.evidence }), maxTokens: 400 }, ids,
+        () => (speaker.assignmentId !== a.assignmentId ? 'speaker_released' : a.phase !== 'review' || a.captured?.pass !== pass ? 'bad_phase' : null));
+      if (!r.ok) return r;
+      const judged = parseJudgement(r.data.text);
+      const record = { pass, verdict: judged.verdict, reason: redact(judged.reason), model: model.id, at: now() };
+      a.judgements.push(record);
+      mark(a, 'speaker_model_review', { pass, verdict: judged.verdict });
+      audit('grant', { ...ids, reason: `live review of pass ${pass}: ${judged.verdict}` });
+      return { ok: true, data: { ...record, raw: r.data.text.slice(0, 2000), modelInfo: modelInfo() } };
+    }
+
     if (action === 'verify_claim') {
+      if (a.kind === 'reasoning') return deny('no_fixed_claim_check', ids);
       if (a.phase !== 'review' || a.captured?.kind !== 'answer') return deny('bad_phase', ids);
       a.verifiedPass = null;
       const work = [];
@@ -896,7 +1073,7 @@ export function createNeuronCore({
       const d = request.decision;
       if (!isPlain(d) || !DECISIONS.has(d.type)) return deny('bad_decision', ids);
       if (Object.keys(d).some((k) => WIDENING.includes(k))) return deny('scope_expansion', ids);
-      if (Object.keys(d).some((k) => !['type', 'files', 'candidates', 'note', 'escalationId'].includes(k))) return deny('bad_decision', ids);
+      if (Object.keys(d).some((k) => !['type', 'files', 'candidates', 'question', 'note', 'escalationId'].includes(k))) return deny('bad_decision', ids);
       const open = a.escalation && !a.escalation.resolved ? a.escalation : null;
       if (USER_DECISIONS.has(d.type) && (!open || d.escalationId !== open.escalationId)) return deny('no_open_escalation', ids);
       if (!USER_DECISIONS.has(d.type) && open) return deny('issues_outstanding', ids);
@@ -908,16 +1085,25 @@ export function createNeuronCore({
         if (r.error) return deny(r.error, ids);
         scope = r.scope;
       } else if (d.files !== undefined) return deny('bad_decision', ids);
-      if (d.type === 'clarify') {
+      let question = a.activeQuestion;
+      if (d.type === 'clarify' && a.kind === 'reasoning') {
+        // The user's clarified question, over the SAME files (or fewer): a question can't add a file, time or capability.
+        if (!isText(d.question, 500) || d.candidates !== undefined) return deny('bad_decision', ids);
+        if (!open) return deny('no_open_escalation', ids);
+        question = redact(d.question);
+      } else if (d.type === 'clarify') {
         if (!textList(d.candidates, 20, 64) || !d.candidates.length) return deny('bad_decision', ids);
         if (d.candidates.some((c) => !a.claim.includes(c))) return deny('scope_expansion', ids); // a narrower question only
         claim = a.claim.filter((c) => d.candidates.includes(c));
       } else if (d.candidates !== undefined) return deny('bad_decision', ids);
+      if (d.question !== undefined && !(d.type === 'clarify' && a.kind === 'reasoning')) return deny('bad_decision', ids);
       if (open && a.verifyUserDecision?.(open.escalationId, d) !== true) return deny('unverified_user_decision', ids);
       setScope(a, scope);
       a.claim = claim;
+      a.activeQuestion = question;
       if (open) { open.resolved = { type: d.type, at: now() }; mark(a, 'user_decision_applied', { decision: d.type, escalationId: open.escalationId }); }
-      a.decisions.push({ type: d.type, by: open ? 'user, via griffin and speaker' : 'speaker', at: now(), scope: scope.length, claim: [...claim], note: redact(d.note ?? '') });
+      a.decisions.push({ type: d.type, by: open ? 'user, via griffin and speaker' : 'speaker', at: now(), scope: scope.length, claim: [...claim], note: redact(d.note ?? ''),
+        ...(a.kind === 'reasoning' ? { question } : {}) });
       const rescan = ['recheck', 'narrow', 'clarify'].includes(d.type);
       a.phase = rescan ? 'working' : 'instructed';
       a.saved = null;
@@ -929,7 +1115,7 @@ export function createNeuronCore({
       }
       mark(a, 'instructed', { decision: d.type });
       audit('grant', { ...ids, reason: d.type });
-      n.run.send({ type: 'instruction', decision: { type: d.type, files: scope.map((f) => f.canonical), candidates: [...claim], note: d.note ? redact(d.note) : '' } });
+      n.run.send({ type: 'instruction', decision: { type: d.type, files: scope.map((f) => f.canonical), candidates: [...claim], question, note: d.note ? redact(d.note) : '' } });
       return { ok: true, data: { type: d.type, scope: scope.map((f) => f.canonical), claim: [...claim] } };
     }
 
@@ -955,7 +1141,11 @@ export function createNeuronCore({
       const lastDecision = a.decisions.at(-1)?.type;
       if (report.outcome === 'supported') {
         // Only an answer the Core verified, exactly as verified, and never over a decision to abort or leave it open.
-        if (c?.kind !== 'answer' || a.verifiedPass !== c.pass || report.answer !== c.answer || JSON.stringify(report.evidence) !== JSON.stringify(c.evidence)) return deny('report_not_verified', ids);
+        // Reasoning: quote verification is not claim proof; the Core's own record of the live review must approve it too.
+        const reviewed = a.kind === 'reasoning'
+          ? c?.verified === true && a.judgements.findLast((j) => j.pass === c.pass)?.verdict === 'supported'
+          : a.verifiedPass === c?.pass;
+        if (c?.kind !== 'answer' || !reviewed || report.answer !== c.answer || JSON.stringify(report.evidence) !== JSON.stringify(c.evidence)) return deny('report_not_verified', ids);
         if (['abort', 'accept_unresolved'].includes(lastDecision)) return deny('bad_report', ids);
       } else {
         const want = report.outcome === 'aborted' ? 'abort' : 'accept_unresolved';
@@ -967,8 +1157,10 @@ export function createNeuronCore({
         outcome: report.outcome, answer: report.outcome === 'supported' ? c.answer : null, evidence: report.outcome === 'supported' ? c.evidence : [],
         summary: redact(report.summary ?? ''), notes: notes.map((x) => redact(x)),
         review: {
-          mode: review.mode,
+          // The mode is the Core's fact, not the Speaker's say: a reasoning assignment is reviewed by the live model.
+          mode: a.kind === 'reasoning' ? REVIEW_MODES.live : review.mode,
           checks: review.checks.map((k) => ({ check: String(k?.check ?? '').slice(0, 80), ok: k?.ok === true, detail: redact(String(k?.detail ?? '')).slice(0, 300) })),
+          ...(a.kind === 'reasoning' ? { model: modelInfo(), judgements: structuredClone(a.judgements) } : {}),
         },
         workerReports: structuredClone(a.reports), escalations: structuredClone(a.escalations), decisions: structuredClone(a.decisions),
         savedAt: now(),
@@ -1007,7 +1199,9 @@ export function createNeuronCore({
       ...baseRecord(a),
       outcome: 'ended_by_core', endedBy: a.closedReason ?? dead, answer: null, evidence: [], summary: redact(request.note ?? ''), notes: [],
       capturedUnconfirmed: structuredClone(a.captured), workerReports: structuredClone(a.reports), escalations: structuredClone(a.escalations),
-      decisions: structuredClone(a.decisions), savedAt: now(),
+      decisions: structuredClone(a.decisions),
+      ...(a.kind === 'reasoning' ? { review: { mode: REVIEW_MODES.live, model: modelInfo(), judgements: structuredClone(a.judgements) } } : {}),
+      savedAt: now(),
     };
     await a.done;
     const saved = await writeReport(a, record, ids);

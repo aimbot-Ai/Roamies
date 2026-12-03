@@ -13,6 +13,9 @@ Neuron workers (`sidecar/neuron-core.mjs`) run inside an OS sandbox on Windows: 
 (`griffin-neuron-sandbox.exe`, also built by `build.sh`) starts each run in a fresh AppContainer with no capabilities
 inside a Job Object, with a disposable workspace; `sidecar/neuron-sandbox.mjs` is the host side. On Windows the Core
 refuses to run a Neuron without it, and `test/neuron-sandbox.test.mjs` needs it built (CI builds it before `npm test`).
+A reasoning Neuron (`sidecar/neuron-reason-worker.mjs`) never gets network access: the Core calls the local model for it
+(`sidecar/neuron-model.mjs`, loopback Ollama only) under its assignment's budget, and drops answers that arrive after the
+assignment ends. Tests use a mock model (`test/neuron-reasoning.test.mjs`); `sidecar/reasoning-demo.mjs` runs it live.
 
 Linux (beta) uses the same voice helper (`voice-win` builds for Linux too: ALSA mic, talk keys over X11, and a
 `toggle` command for `roamies --talk` on Wayland). Its hands helper, `src-tauri/hands-linux/roamies-hands`, is a
