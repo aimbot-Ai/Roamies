@@ -19,6 +19,22 @@
 // - Checkpoints go through store.mjs (writeJson/readJson) under the data folder, tagged with an HMAC under a key only the
 //   Core holds. A checkpoint carries progress, never permissions: on resume everything is re-checked from the Core's own
 //   records, and tampered, replayed or foreign checkpoints are refused.
+// - The Speaker (Milestone 3): one permanent, designated supervisor registered once per Core (registerSpeaker), never
+//   elected per job and never a source of permission. Griffin delegates an assignment through the Core (delegate); the
+//   Core issues it exactly as assign() would, binds it to the Speaker and never hands the Speaker the worker's
+//   credential. Every Speaker request (speakerRequest) is unauthorized until the Core has checked the Speaker's
+//   credential, that it holds this live assignment (an idle Speaker is refused), and that the action fits the
+//   assignment's phase and scope: the Speaker can only brief the worker with the approved goal and a subset of the
+//   approved files, narrow further, relay decisions, read cited lines in scope, save the report and accept the handoff.
+//   Nothing it sends can add a file, a candidate answer, time or any capability.
+// - Reporting boundary: a supervised worker's results and acknowledgements go to its Speaker only (the Core delivers
+//   them to the Speaker's inbox); a worker message addressed anywhere else is denied, and Griffin takes Workforce
+//   reports only from the Speaker's principal (isSpeakerPrincipal), never from a worker's.
+// - Handoff: after a supervised worker reports, its sandbox is held (the process idle, every read denied) while the
+//   Speaker reviews. A normal run ends only when the Speaker accepts the handoff, which the Core allows only once no
+//   escalation is open and the approved report and notes are on disk through store.mjs; then the Core kills the worker
+//   and wipes its workspace. Expiry, revocation and the emergency stop never wait for that: they kill and wipe at once,
+//   and the Speaker can still read the captured result afterwards (review_packet) and close the record.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
@@ -28,7 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { neuronPrincipal } from './central-core.mjs';
 import { dataPaths } from './datadir.mjs';
 import { redact } from './diagnostics.mjs';
-import { excerptOf, linesOf, MAX_EVIDENCE, supports } from './neuron-evidence.mjs';
+import { decide, excerptOf, linesOf, MAX_EVIDENCE, scanFile, supports } from './neuron-evidence.mjs';
 import { cleanupSandbox, DEFAULT_MEMORY_MB, DEFAULT_SANDBOX_ROOT, prepareSandbox, sandboxHelper, spawnInSandbox, sweepSandboxes } from './neuron-sandbox.mjs';
 import { BLOCK, checkRead as safetyCheckRead } from './safety.mjs';
 import { readJson, writeJson } from './store.mjs';
@@ -48,7 +64,15 @@ export const MAX_TTL_MS = 15 * 60_000;
 const MAX_FILES = 32;
 const MAX_FILE_BYTES = 2 << 20;
 const MAX_REFS = 200;
-const OPS = new Set(['hello', 'read', 'checkpoint', 'result']);
+const OPS = new Set(['hello', 'read', 'checkpoint', 'result', 'ack']);
+const SPEAKER_ACTIONS = new Set(['brief', 'review_packet', 'verify_claim', 'read_lines', 'instruct', 'escalate', 'save_report', 'accept_handoff', 'close']);
+const AFTER_END = new Set(['review_packet', 'close']); // what a Speaker may still do once the Core has ended the worker
+// Keys that would widen what a worker may do. The Speaker has no such power: any request carrying one is refused.
+const WIDENING = ['allowedFiles', 'addFiles', 'ttlMs', 'expiresAt', 'mode', 'grant', 'permissions', 'write', 'exec', 'network', 'cues'];
+const DECISIONS = new Set(['recheck', 'narrow', 'clarify', 'abort', 'accept_unresolved']);
+const USER_DECISIONS = new Set(['narrow', 'clarify', 'abort', 'accept_unresolved']); // only after an escalation to the user
+const OUTCOMES = new Set(['supported', 'unresolved', 'aborted']);
+const SUPERVISED = Symbol('supervised');
 const WORKER = fileURLToPath(new URL('./neuron-worker.mjs', import.meta.url));
 const WORKER_LIBS = [fileURLToPath(new URL('./neuron-evidence.mjs', import.meta.url))];
 const PERMISSION_FLAG = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
@@ -147,13 +171,17 @@ export function createNeuronCore({
   const byCredential = new Map(); // sha256(credential) hex -> assignmentId
   const credentials = new Map(); // assignmentId -> credential, only while the assignment is live
   const auditLog = [];
+  let speaker = null; // the one permanent Speaker: { speakerId, credentialHash, principal, assignmentId, onReport }
+  const speakerPrincipals = new WeakSet();
+  let markSeq = 0;
+  const reportFile = (assignmentId) => path.join(dir, 'workforce', 'reports', `${assignmentId}.json`);
   const checkpointFile = (assignmentId) => path.join(dir, 'checkpoints', `${assignmentId}.json`);
   const auditFile = path.join(dir, 'audit.json');
   const sandboxRecords = path.join(dir, 'sandboxes');
 
   function audit(event, fields = {}) {
     const entry = { at: new Date(now()).toISOString(), event };
-    for (const k of ['op', 'neuronId', 'assignmentId', 'reason', 'file', 'slot', 'pid', 'sid']) {
+    for (const k of ['op', 'speakerId', 'neuronId', 'assignmentId', 'reason', 'file', 'slot', 'pid', 'sid']) {
       if (fields[k] !== undefined && fields[k] !== null) entry[k] = typeof fields[k] === 'string' ? redact(fields[k]).slice(0, 300) : fields[k];
     }
     auditLog.push(entry);
@@ -172,7 +200,24 @@ export function createNeuronCore({
   const publicAssignment = (a) => ({
     assignmentId: a.assignmentId, neuronId: a.neuronId, goal: a.goal, question: a.question, candidates: [...a.candidates], cues: [...a.cues],
     allowedFiles: a.files.map((f) => f.canonical), mode: a.mode, issuedAt: a.issuedAt, expiresAt: a.expiresAt, revoked: a.revoked,
+    ...(a.supervisor ? { supervisor: a.supervisor, phase: a.phase, scope: a.scope.map((f) => f.canonical), claim: [...a.claim] } : {}),
   });
+
+  /** One entry on a supervised assignment's timeline: a global sequence number and a monotonic clock prove the order. */
+  function mark(a, event, extra = {}) {
+    if (!a?.timeline) return;
+    const entry = { seq: ++markSeq, at: new Date(now()).toISOString(), mono: Number(process.hrtime.bigint() / 1000n), event, ...extra };
+    a.timeline.push(entry);
+    onEvent({ type: 'timeline', assignmentId: a.assignmentId, ...entry });
+  }
+
+  /** Delivers a supervised worker's report to its Speaker, and only there. Never synchronously inside the broker. */
+  function toSpeaker(a, message) {
+    if (!a.supervisor || speaker?.speakerId !== a.supervisor || typeof speaker.onReport !== 'function') return;
+    const copy = structuredClone({ ...message, assignmentId: a.assignmentId, from: a.neuronId });
+    const deliver = speaker.onReport;
+    setImmediate(() => { try { deliver(copy); } catch { /* the Speaker's problem, not the Core's */ } });
+  }
 
   function revoke(a, reason) {
     if (a.revoked) return;
@@ -182,6 +227,11 @@ export function createNeuronCore({
     credentials.delete(a.assignmentId);
     clearTimeout(a.timer);
     audit('revoke', { neuronId: a.neuronId, assignmentId: a.assignmentId, reason });
+    if (a.supervisor && a.phase !== 'closed') {
+      a.phase = 'closed';
+      a.closedReason = reason;
+      mark(a, reason === 'handoff_accepted' ? 'assignment_closed' : 'closed_by_core', { reason });
+    }
   }
 
   // ---------- registry ----------
@@ -241,6 +291,8 @@ export function createNeuronCore({
       credentialHash: sha(credential).toString('hex'), checkpointSeq: 0, completed: null, timer: null,
     };
     a.allowed = new Map(files.map((f) => [f.canonical, f]));
+    a.scope = files; // what the current run may read: the allowlist, or a subset of it the Speaker narrowed to
+    a.claim = [...candidates]; // the answers the current run may give: the candidates, or a subset after a clarification
     assignments.set(a.assignmentId, a);
     byCredential.set(a.credentialHash, a.assignmentId);
     credentials.set(a.assignmentId, credential);
@@ -276,6 +328,12 @@ export function createNeuronCore({
   async function broker(request, channel = null) {
     if (!isPlain(request)) return deny('malformed');
     const { op } = request;
+    // Reporting boundary: a worker reports to its Speaker (through this broker) and to no one else, Griffin included.
+    if ((request.to !== undefined && request.to !== 'speaker') || (typeof op === 'string' && /griffin|user/i.test(op))) {
+      const valid = typeof request.credential === 'string' && request.credential.length <= 200;
+      const claimed = valid ? assignments.get(byCredential.get(sha(request.credential).toString('hex'))) : null;
+      return deny('reporting_boundary', { op: typeof op === 'string' ? op.slice(0, 40) : null, neuronId: claimed?.neuronId, assignmentId: claimed?.assignmentId });
+    }
     if (!OPS.has(op)) return deny('unknown_op', { op: typeof op === 'string' ? op : null });
     if (typeof request.credential !== 'string' || request.credential.length > 200) return deny('unknown_credential', { op });
     const hash = sha(request.credential);
@@ -301,6 +359,10 @@ export function createNeuronCore({
     }
     // Work happens only over the channel of the process the Core started for this assignment.
     if (!channel || !n.run || n.run.child !== channel || n.run.assignmentId !== a.assignmentId) return deny('channel_mismatch', ids);
+    if (a.supervisor && ['ack', 'result'].includes(op) && request.to !== 'speaker') return deny('reporting_boundary', ids);
+    if (op === 'ack') return ack(a, n, request, ids);
+    // A supervised worker works only while briefed; once it has reported, it waits for its Speaker and can't read.
+    if (a.supervisor && a.phase !== 'working') return deny('bad_phase', ids);
     if (op === 'read') return read(a, request.file, ids);
     if (op === 'checkpoint') return checkpoint(a, n, request, ids);
     return result(a, n, request, ids);
@@ -365,10 +427,10 @@ export function createNeuronCore({
   /** The progress the Core is willing to keep, rebuilt field by field. Anything else in the input is dropped. */
   function cleanProgress(a, input, cache, previous = 0) {
     const { completedWork, sourceReferences, blockers = [], nextStep } = input ?? {};
-    if (!Array.isArray(completedWork) || completedWork.length > a.files.length || completedWork.length < previous) return { error: 'bad_progress' };
+    if (!Array.isArray(completedWork) || completedWork.length > a.scope.length || completedWork.length < previous) return { error: 'bad_progress' };
     const work = [];
     for (const [i, item] of completedWork.entries()) {
-      if (!isPlain(item) || item.file !== a.files[i].canonical || !isPlain(item.hits)) return { error: 'bad_progress' };
+      if (!isPlain(item) || item.file !== a.scope[i].canonical || !isPlain(item.hits)) return { error: 'bad_progress' };
       const hits = {};
       for (const c of a.candidates) {
         const v = item.hits[c] ?? 0;
@@ -388,7 +450,7 @@ export function createNeuronCore({
       refs.push({ file: ref.file, line: ref.line, excerpt: ref.excerpt, candidate: ref.candidate });
     }
     if (!Array.isArray(blockers) || blockers.length > 5 || !blockers.every((b) => isText(b, 200))) return { error: 'bad_progress' };
-    const expectedNext = a.files[work.length]?.canonical ?? 'report';
+    const expectedNext = a.scope[work.length]?.canonical ?? 'report';
     if (nextStep !== expectedNext) return { error: 'bad_progress' };
     return { progress: { completedWork: work, blockers: blockers.map((b) => redact(b)), nextStep, sourceReferences: refs } };
   }
@@ -404,6 +466,7 @@ export function createNeuronCore({
     try { await writeJson(checkpointFile(a.assignmentId), record, { strict: true }); } catch { return deny('checkpoint_write_failed', ids); }
     a.checkpointSeq = record.seq;
     n.run.progressFiles = progress.completedWork.length;
+    if (a.supervisor) a.lastProgress = { seq: record.seq, ...structuredClone(progress) }; // the task history the Speaker reviews
     audit('checkpoint', { ...ids, reason: `seq ${record.seq}` });
     onEvent({ type: 'checkpoint', neuronId: a.neuronId, assignmentId: a.assignmentId, seq: record.seq, completed: progress.completedWork.length });
     // An interruption the Core planned: the checkpoint is on disk, so the process is ended before it hears back.
@@ -433,6 +496,7 @@ export function createNeuronCore({
   }
 
   async function result(a, n, request, ids) {
+    if (a.supervisor) return supervisedResult(a, n, request, ids);
     const { answer, evidence } = request;
     if (answer === null) return finish(a, n, ids, 'failed', 'no_evidence');
     if (!a.candidates.includes(answer)) return deny('result_unknown_answer', ids);
@@ -444,6 +508,54 @@ export function createNeuronCore({
     }
     const verified = { answer, evidence: evidence.map(({ file, line, excerpt }) => ({ file, line, excerpt })), verified: true };
     return finish(a, n, ids, 'completed', null, verified);
+  }
+
+  /** A supervised worker's report: verified like any result, then captured for its Speaker. The worker is held, idle,
+   *  until the Speaker accepts the handoff (or the Core ends it). An answer without evidence, or evidence without an
+   *  answer, is refused; "unsupported" and "unclear" are valid reports, a guess is not. */
+  function supervisedResult(a, n, request, ids) {
+    const { answer, evidence = [], status, notes } = request;
+    const note = typeof notes === 'string' ? redact(notes).slice(0, 500) : '';
+    let captured = null;
+    let problem = null;
+    if (answer === null) {
+      if (!['unsupported', 'unclear'].includes(status)) problem = 'result_bad_status';
+      else if (!Array.isArray(evidence) || evidence.length) problem = 'result_bad_evidence';
+      else captured = { kind: status, answer: null, evidence: [], notes: note };
+    } else if (!a.claim.includes(answer)) problem = 'result_unknown_answer';
+    else if (!Array.isArray(evidence) || !evidence.length || evidence.length > MAX_EVIDENCE) problem = 'result_bad_evidence';
+    else {
+      const cache = new Map();
+      for (const ref of evidence) if ((problem = verifyReference(a, ref, cache, answer))) break;
+      if (!problem) captured = { kind: 'answer', answer, evidence: evidence.map(({ file, line, excerpt }) => ({ file, line, excerpt })), verified: true, notes: note };
+    }
+    if (problem) captured = { kind: 'core_rejected', answer: null, evidence: [], reason: problem, claimed: typeof answer === 'string' ? answer.slice(0, 64) : null, notes: note };
+    captured.pass = a.reports.length + 1;
+    captured.at = now();
+    a.captured = captured;
+    a.verifiedPass = null;
+    a.reports.push(captured);
+    a.phase = 'review';
+    setState(n, 'waiting', 'speaker_review');
+    audit(problem ? 'deny' : 'report', { ...ids, reason: problem ?? `to speaker: ${captured.kind}` });
+    mark(a, 'result_captured', { kind: captured.kind, pass: captured.pass });
+    toSpeaker(a, { type: 'worker_report', kind: 'result', result: captured });
+    return problem ? { ok: false, error: problem } : { ok: true, data: { received: true, by: 'speaker' } };
+  }
+
+  /** A supervised worker acknowledging its Speaker's instruction (abort, accept as unresolved). */
+  function ack(a, n, request, ids) {
+    if (!a.supervisor) return deny('not_supervised', ids);
+    if (a.phase !== 'instructed') return deny('bad_phase', ids);
+    const type = a.decisions.at(-1)?.type;
+    if (request.decision !== type) return deny('ack_mismatch', ids);
+    a.phase = 'review';
+    a.acked = type;
+    setState(n, 'waiting', 'speaker_review');
+    audit('report', { ...ids, reason: `to speaker: ack ${type}` });
+    mark(a, 'worker_ack', { decision: type });
+    toSpeaker(a, { type: 'worker_report', kind: 'ack', decision: type });
+    return { ok: true, data: { received: true, by: 'speaker' } };
   }
 
   function finish(a, n, ids, state, reason, verified = null) {
@@ -469,6 +581,7 @@ export function createNeuronCore({
     if (!run) { setState(n, state, reason); return; }
     n.run = null;
     run.stopped = true;
+    run.endReason = reason;
     kill(run);
     setState(n, state, state === 'completed' ? null : reason);
     // The run is over once its process is gone, not when it's been asked to go.
@@ -478,13 +591,19 @@ export function createNeuronCore({
   /** Waits for the run's process (and, sandboxed, the worker inside the job) to be gone, then wipes the sandbox. */
   async function teardown(run) {
     await waitExit(run.child);
-    if (!run.sandbox) return;
+    const sup = assignments.get(run.assignmentId);
+    if (!run.sandbox) {
+      mark(sup, 'worker_ended', { pid: run.pid, reason: run.endReason ?? null, workspace: 'none (no OS sandbox on this platform)' });
+      return;
+    }
     // The launcher held the only job handle, so its exit kills the worker; this waits for the kernel to finish that.
     const deadline = Date.now() + 5000;
     while (run.pid && isAlive(run.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
     const ids = { neuronId: run.neuronId, assignmentId: run.assignmentId, pid: run.pid };
     if (run.pid && isAlive(run.pid)) audit('sandbox_kill_timeout', ids);
+    mark(sup, 'worker_ended', { pid: run.pid, alive: !!(run.pid && isAlive(run.pid)), reason: run.endReason ?? null });
     const cleaned = cleanupSandbox(run.sandbox);
+    mark(sup, 'workspace_wiped', { workspace: run.sandbox.workspace, removed: cleaned.workspaceRemoved, profileDeleted: cleaned.profileDeleted });
     audit('sandbox_cleanup', { ...ids, sid: run.sandbox.sid, reason: cleaned.profileDeleted && cleaned.workspaceRemoved ? 'clean' : `profile ${cleaned.profileDeleted}, workspace ${cleaned.workspaceRemoved}` });
     onEvent({ type: 'sandbox', phase: 'cleaned', ...ids, sid: run.sandbox.sid, profile: run.sandbox.name, workspace: run.sandbox.workspace, ...cleaned });
   }
@@ -509,11 +628,14 @@ export function createNeuronCore({
     return { child, sandbox: null };
   }
 
-  function start(assignmentId, { resume = false, pauseAfterFiles = 0, stepDelayMs = 0 } = {}) {
+  function start(assignmentId, { resume = false, pauseAfterFiles = 0, stepDelayMs = 0, [SUPERVISED]: supervised = false } = {}) {
     const a = assignments.get(assignmentId);
     const n = a && neurons.get(a.neuronId);
     const refuse = (reason) => { audit('deny', { op: resume ? 'resume' : 'run', neuronId: a?.neuronId, assignmentId: a ? assignmentId : null, reason }); return Promise.resolve({ state: 'denied', reason }); };
     if (!a || !n) return refuse('unknown_assignment');
+    // A supervised assignment runs only when its Speaker briefs it, and never resumes (a new pass needs a new brief).
+    if (a.supervisor && (!supervised || resume)) return refuse('supervised_by_speaker');
+    if (a.supervisor && process.platform === 'win32' && osSandbox !== 'appcontainer') return refuse('sandbox_unavailable');
     const dead = liveAssignment(a);
     if (dead) return refuse(dead);
     if (n.run) return refuse('busy');
@@ -544,6 +666,12 @@ export function createNeuronCore({
     setState(n, 'working');
     audit(resume ? 'resume' : 'run', { neuronId: a.neuronId, assignmentId, pid: child.pid, sid: sandbox?.sid });
     const send = (message) => { if (!run.stopped && child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`); };
+    run.send = send;
+    if (a.supervisor) {
+      // The Speaker hears when the worker is gone (and, sandboxed, its workspace wiped), whatever ended it.
+      run.ended.then(() => toSpeaker(a, { type: 'worker_ended', reason: run.endReason ?? null, pid: run.pid }));
+      mark(a, 'worker_started', { launcherPid: child.pid, sandbox: sandbox ? `appcontainer ${sandbox.sid}` : 'none' });
+    }
     child.stdin.on('error', () => {}); // a worker that's gone; 'exit' handles it
 
     // The process ended (or never started) without the Core ending it: the run failed, but the assignment and its
@@ -552,8 +680,10 @@ export function createNeuronCore({
       if (run.stopped) return;
       n.run = null;
       run.stopped = true;
+      run.endReason = 'worker_exited';
       kill(run);
       audit('fail', { neuronId: a.neuronId, assignmentId, reason });
+      if (a.supervisor) revoke(a, 'worker_exited'); // supervised runs never resume: fail closed
       setState(n, 'failed', 'worker_exited');
       run.ended.then(() => settle({ state: 'failed', reason: 'worker_exited', result: null, pid: run.pid }));
     };
@@ -581,14 +711,15 @@ export function createNeuronCore({
     child.on('error', (e) => lost(`worker_error ${e.code ?? 'unknown'}`));
     send({
       type: 'start', credential: credentials.get(assignmentId), neuronId: a.neuronId, assignmentId, goal: a.goal, question: a.question,
-      candidates: a.candidates, cues: a.cues, files: a.files.map((f) => f.canonical), checkpoint, stepDelayMs,
+      candidates: a.claim, cues: a.cues, files: a.scope.map((f) => f.canonical), checkpoint, stepDelayMs,
+      ...(a.supervisor ? { supervised: true, steps: a.steps } : {}),
     });
     return done;
   }
 
   function waitExit(child) {
     if (exited(child)) return Promise.resolve();
-    return new Promise((r) => child.once('exit', () => r()));
+    return new Promise((r) => child.once('close', () => r()));
   }
 
   /** Kills the Neuron's process (sandboxed: its whole job) and revokes its assignments for good, without asking it. */
@@ -610,10 +741,292 @@ export function createNeuronCore({
     return { stopped: true, neuronId: n.neuronId, pid: run?.pid ?? null, revoked };
   }
 
+  // ---------- the Speaker ----------
+
+  /** Registers the one permanent Speaker. Once per Core: a second registration is refused, never a new election. */
+  function registerSpeaker({ onReport } = {}) {
+    if (speaker) { audit('deny', { op: 'register_speaker', reason: 'speaker_already_registered' }); throw new NeuronError('speaker_already_registered'); }
+    const speakerId = `speaker-${randomBytes(8).toString('hex')}`;
+    const credential = randomBytes(32).toString('base64url');
+    const principal = Object.freeze({ speakerId, role: 'speaker' });
+    speakerPrincipals.add(principal);
+    speaker = { speakerId, credentialHash: sha(credential), principal, assignmentId: null, onReport, registeredAt: now() };
+    audit('register', { op: 'register_speaker', speakerId });
+    return { speakerId, credential, principal };
+  }
+
+  /** Griffin delegates a task to the Speaker. The Core issues the assignment (its allowlist is the scope Griffin approved)
+   *  and binds it to the Speaker; the worker's credential is never returned. */
+  function delegate(neuronId, task, verifyUserDecision) {
+    const fail = (code) => { audit('deny', { op: 'delegate', speakerId: speaker?.speakerId, reason: code }); throw new NeuronError(code); };
+    if (!speaker) fail('no_speaker');
+    if (speaker.assignmentId) fail('speaker_busy');
+    const { assignment } = assign(neuronId, task);
+    const a = assignments.get(assignment.assignmentId);
+    Object.assign(a, {
+      supervisor: speaker.speakerId, phase: 'delegated', timeline: [], reports: [], decisions: [], escalations: [], escalation: null,
+      verifyUserDecision, steps: [], captured: null, saved: null, acked: null, lastProgress: null,
+    });
+    speaker.assignmentId = a.assignmentId;
+    mark(a, 'delegated', { by: 'griffin', to: speaker.speakerId });
+    audit('grant', { op: 'delegate', speakerId: speaker.speakerId, neuronId, assignmentId: a.assignmentId });
+    return { assignment: publicAssignment(a) };
+  }
+
+  /** A subset of the current scope, in allowlist order; anything not already in scope is a widening and refused. */
+  function narrowTo(a, files) {
+    if (!Array.isArray(files) || !files.length || files.length > MAX_FILES || !files.every((f) => typeof f === 'string')) return { error: 'bad_scope' };
+    if (files.some((f) => !a.allowed.has(f))) return { error: 'scope_expansion' };
+    const want = new Set(files);
+    return { scope: a.scope.filter((f) => want.has(f.canonical)) };
+  }
+  const setScope = (a, scope) => { a.scope = scope; a.allowed = new Map(scope.map((f) => [f.canonical, f])); };
+  const textList = (v, max, len) => Array.isArray(v) && v.length <= max && v.every((x) => isText(x, len));
+
+  function reviewPacket(a) {
+    return {
+      assignmentId: a.assignmentId, neuronId: a.neuronId, goal: a.goal, question: a.question, cues: [...a.cues], candidates: [...a.candidates],
+      claim: [...a.claim], approvedFiles: a.files.map((f) => f.canonical), scope: a.scope.map((f) => f.canonical), steps: [...a.steps],
+      phase: a.phase, closedReason: a.closedReason ?? null, expiresAt: a.expiresAt, captured: structuredClone(a.captured), reports: structuredClone(a.reports),
+      history: structuredClone(a.lastProgress), escalation: structuredClone(a.escalation), decisions: structuredClone(a.decisions),
+      saved: structuredClone(a.saved), timeline: structuredClone(a.timeline),
+    };
+  }
+
+  /** The approved report and notes, through store.mjs (atomic, private) under the Core's folder, read back before use. */
+  async function writeReport(a, record, ids) {
+    const file = reportFile(a.assignmentId);
+    try { await writeJson(file, record, { strict: true }); } catch { return deny('report_write_failed', ids); }
+    const back = readJson(file);
+    if (!isPlain(back) || JSON.stringify(back) !== JSON.stringify(record)) return deny('report_write_failed', ids);
+    a.saved = { path: file, savedAt: record.savedAt, outcome: record.outcome, digest: sha(JSON.stringify(back)).toString('hex') };
+    mark(a, record.outcome === 'ended_by_core' ? 'closure_saved' : 'report_saved', { path: file, outcome: record.outcome });
+    audit('grant', { ...ids, reason: `report saved: ${record.outcome}` });
+    return { ok: true, data: { path: file, savedAt: record.savedAt } };
+  }
+
+  const baseRecord = (a) => ({
+    version: 1, kind: 'workforce_report', assignmentId: a.assignmentId, speakerId: speaker.speakerId, neuronId: a.neuronId,
+    goal: a.goal, question: a.question, approvedFiles: a.files.map((f) => f.canonical), scopeFiles: a.scope.map((f) => f.canonical),
+  });
+
+  /** Every Speaker request. Unauthorized until the Core has checked who sent it, that it holds this live assignment,
+   *  and that the exact action fits the assignment's phase and existing scope. */
+  async function speakerRequest(request) {
+    if (!isPlain(request)) return deny('malformed', { op: 'speaker' });
+    const { action } = request;
+    const op = `speaker_${typeof action === 'string' ? action.slice(0, 40) : 'unknown'}`;
+    if (!SPEAKER_ACTIONS.has(action)) return deny('unknown_action', { op, speakerId: speaker?.speakerId });
+    if (!speaker || typeof request.credential !== 'string' || request.credential.length > 200 || request.speakerId !== speaker.speakerId
+      || !timingSafeEqual(sha(request.credential), speaker.credentialHash)) return deny('unknown_speaker', { op });
+    const sid = { op, speakerId: speaker.speakerId };
+    if (!speaker.assignmentId) return deny('speaker_idle', sid);
+    if (request.assignmentId !== speaker.assignmentId) return deny('not_your_assignment', sid);
+    const a = assignments.get(speaker.assignmentId);
+    const n = neurons.get(a.neuronId);
+    const ids = { ...sid, neuronId: a.neuronId, assignmentId: a.assignmentId };
+    if (Object.keys(request).some((k) => WIDENING.includes(k))) return deny('scope_expansion', ids);
+    const dead = liveAssignment(a);
+    if (dead && !AFTER_END.has(action)) return deny(dead, ids);
+
+    if (action === 'review_packet') { audit('grant', ids); return { ok: true, data: reviewPacket(a) }; }
+
+    if (action === 'brief') {
+      if (a.phase !== 'delegated') return deny('bad_phase', ids);
+      if (request.goal !== a.goal) return deny('goal_mismatch', ids); // the approved goal, word for word
+      const { scope, error } = narrowTo(a, request.files);
+      if (error) return deny(error, ids);
+      const steps = request.steps ?? [];
+      if (!textList(steps, 10, 200)) return deny('bad_steps', ids);
+      setScope(a, scope);
+      a.steps = steps.map((x) => redact(x));
+      a.phase = 'working';
+      mark(a, 'briefed', { files: scope.length, steps: a.steps.length });
+      audit('grant', ids);
+      const stepDelayMs = Number.isInteger(request.stepDelayMs) ? Math.max(0, Math.min(request.stepDelayMs, 5000)) : 0;
+      a.done = start(a.assignmentId, { [SUPERVISED]: true, stepDelayMs });
+      if (!n.run) { // the Core refused to start it (no OS sandbox, ...): nothing ever runs unsandboxed
+        const refused = await a.done;
+        revoke(a, refused.reason);
+        return { ok: false, error: refused.reason };
+      }
+      return { ok: true, data: { scope: scope.map((f) => f.canonical), steps: [...a.steps] } };
+    }
+
+    if (action === 'verify_claim') {
+      if (a.phase !== 'review' || a.captured?.kind !== 'answer') return deny('bad_phase', ids);
+      a.verifiedPass = null;
+      const work = [];
+      const refs = [];
+      for (const file of a.scope) {
+        const text = readAllowed(file);
+        if (typeof text !== 'string') return deny(text.error, ids);
+        const findings = scanFile(file.canonical, text, { candidates: a.claim, cues: a.cues });
+        work.push(findings);
+        refs.push(...findings.refs);
+      }
+      const expected = decide(work, refs, a.claim);
+      if (expected.answer !== a.captured.answer) return deny(expected.status === 'supported' ? 'wrong_answer' : expected.status, ids);
+      if (!a.captured.evidence.every((ref) => refs.some((r) => r.candidate === expected.answer &&
+        r.file === ref.file && r.line === ref.line && r.excerpt === ref.excerpt))) return deny('reference_unsupported', ids);
+      a.verifiedPass = a.captured.pass;
+      return { ok: true };
+    }
+
+    if (action === 'read_lines') {
+      if (!['working', 'review', 'instructed'].includes(a.phase)) return deny('bad_phase', ids);
+      const logged = { ...ids, file: typeof request.file === 'string' ? request.file : null };
+      const { allowed, error } = pathDecision(a, request.file);
+      if (error) return deny(error, logged);
+      const context = request.context ?? 0;
+      if (!Number.isInteger(request.line) || request.line < 1 || !Number.isInteger(context) || context < 0 || context > 2) return deny('bad_request', logged);
+      const text = readAllowed(allowed);
+      if (typeof text !== 'string') return deny(text.error, logged);
+      const lines = linesOf(text);
+      if (request.line > lines.length) return deny('reference_line_missing', logged);
+      const out = [];
+      for (let i = Math.max(1, request.line - context); i <= Math.min(lines.length, request.line + context); i++) out.push({ line: i, text: lines[i - 1] });
+      audit('grant', logged);
+      return { ok: true, data: { file: request.file, lines: out } };
+    }
+
+    if (action === 'instruct') {
+      if (a.phase !== 'review') return deny('bad_phase', ids);
+      if (!n.run) return deny('worker_gone', ids);
+      const d = request.decision;
+      if (!isPlain(d) || !DECISIONS.has(d.type)) return deny('bad_decision', ids);
+      if (Object.keys(d).some((k) => WIDENING.includes(k))) return deny('scope_expansion', ids);
+      if (Object.keys(d).some((k) => !['type', 'files', 'candidates', 'note', 'escalationId'].includes(k))) return deny('bad_decision', ids);
+      const open = a.escalation && !a.escalation.resolved ? a.escalation : null;
+      if (USER_DECISIONS.has(d.type) && (!open || d.escalationId !== open.escalationId)) return deny('no_open_escalation', ids);
+      if (!USER_DECISIONS.has(d.type) && open) return deny('issues_outstanding', ids);
+      if (d.note !== undefined && !isText(d.note, 300)) return deny('bad_decision', ids);
+      let scope = a.scope;
+      let claim = a.claim;
+      if (d.type === 'narrow') {
+        const r = narrowTo(a, d.files);
+        if (r.error) return deny(r.error, ids);
+        scope = r.scope;
+      } else if (d.files !== undefined) return deny('bad_decision', ids);
+      if (d.type === 'clarify') {
+        if (!textList(d.candidates, 20, 64) || !d.candidates.length) return deny('bad_decision', ids);
+        if (d.candidates.some((c) => !a.claim.includes(c))) return deny('scope_expansion', ids); // a narrower question only
+        claim = a.claim.filter((c) => d.candidates.includes(c));
+      } else if (d.candidates !== undefined) return deny('bad_decision', ids);
+      if (open && a.verifyUserDecision?.(open.escalationId, d) !== true) return deny('unverified_user_decision', ids);
+      setScope(a, scope);
+      a.claim = claim;
+      if (open) { open.resolved = { type: d.type, at: now() }; mark(a, 'user_decision_applied', { decision: d.type, escalationId: open.escalationId }); }
+      a.decisions.push({ type: d.type, by: open ? 'user, via griffin and speaker' : 'speaker', at: now(), scope: scope.length, claim: [...claim], note: redact(d.note ?? '') });
+      const rescan = ['recheck', 'narrow', 'clarify'].includes(d.type);
+      a.phase = rescan ? 'working' : 'instructed';
+      a.saved = null;
+      if (rescan) {
+        a.lastProgress = null;
+        a.acked = null;
+        n.run.progressFiles = 0;
+        setState(n, 'working');
+      }
+      mark(a, 'instructed', { decision: d.type });
+      audit('grant', { ...ids, reason: d.type });
+      n.run.send({ type: 'instruction', decision: { type: d.type, files: scope.map((f) => f.canonical), candidates: [...claim], note: d.note ? redact(d.note) : '' } });
+      return { ok: true, data: { type: d.type, scope: scope.map((f) => f.canonical), claim: [...claim] } };
+    }
+
+    if (action === 'escalate') {
+      if (a.phase !== 'review') return deny('bad_phase', ids);
+      if (a.escalation && !a.escalation.resolved) return deny('escalation_open', ids);
+      if (!isText(request.issue, 1000)) return deny('bad_request', ids);
+      a.escalation = { escalationId: randomUUID(), issue: redact(request.issue), openedAt: now(), resolved: null };
+      a.escalations.push(a.escalation);
+      mark(a, 'escalated', { escalationId: a.escalation.escalationId });
+      audit('grant', { ...ids, reason: 'escalated to griffin' });
+      return { ok: true, data: { escalationId: a.escalation.escalationId } };
+    }
+
+    if (action === 'save_report') {
+      if (a.phase !== 'review') return deny('bad_phase', ids);
+      if (a.escalation && !a.escalation.resolved) return deny('issues_outstanding', ids);
+      const { report, notes = [], review } = request;
+      if (!isPlain(report) || !OUTCOMES.has(report.outcome) || (report.summary !== undefined && !isText(report.summary, 1000))) return deny('bad_report', ids);
+      if (!textList(notes, 20, 500)) return deny('bad_report', ids);
+      if (!isPlain(review) || !isText(review.mode, 100) || !Array.isArray(review.checks) || review.checks.length > 60) return deny('bad_report', ids);
+      const c = a.captured;
+      const lastDecision = a.decisions.at(-1)?.type;
+      if (report.outcome === 'supported') {
+        // Only an answer the Core verified, exactly as verified, and never over a decision to abort or leave it open.
+        if (c?.kind !== 'answer' || a.verifiedPass !== c.pass || report.answer !== c.answer || JSON.stringify(report.evidence) !== JSON.stringify(c.evidence)) return deny('report_not_verified', ids);
+        if (['abort', 'accept_unresolved'].includes(lastDecision)) return deny('bad_report', ids);
+      } else {
+        const want = report.outcome === 'aborted' ? 'abort' : 'accept_unresolved';
+        if (a.acked !== want || lastDecision !== want) return deny('decision_missing', ids);
+        if (report.answer != null || (report.evidence ?? []).length) return deny('bad_report', ids); // nothing passed off as an answer
+      }
+      const record = {
+        ...baseRecord(a),
+        outcome: report.outcome, answer: report.outcome === 'supported' ? c.answer : null, evidence: report.outcome === 'supported' ? c.evidence : [],
+        summary: redact(report.summary ?? ''), notes: notes.map((x) => redact(x)),
+        review: {
+          mode: review.mode,
+          checks: review.checks.map((k) => ({ check: String(k?.check ?? '').slice(0, 80), ok: k?.ok === true, detail: redact(String(k?.detail ?? '')).slice(0, 300) })),
+        },
+        workerReports: structuredClone(a.reports), escalations: structuredClone(a.escalations), decisions: structuredClone(a.decisions),
+        savedAt: now(),
+      };
+      a.phase = 'saving';
+      const saved = await writeReport(a, record, ids);
+      if (liveAssignment(a)) return deny(a.revokedReason ?? 'revoked', ids);
+      a.phase = 'review';
+      return saved;
+    }
+
+    if (action === 'accept_handoff') {
+      if (a.phase !== 'review') return deny('bad_phase', ids);
+      if (a.escalation && !a.escalation.resolved) return deny('issues_outstanding', ids);
+      if (!a.saved) return deny('report_not_saved', ids);
+      const onDisk = readJson(a.saved.path);
+      if (!isPlain(onDisk) || sha(JSON.stringify(onDisk)).toString('hex') !== a.saved.digest) return deny('report_not_saved', ids);
+      const run = n.run;
+      const acceptedAt = now();
+      mark(a, 'handoff_accepted', { by: speaker.speakerId, report: a.saved.path });
+      audit('handoff', ids);
+      revoke(a, 'handoff_accepted');
+      if (run) { stopRun(n, 'handoff_accepted', 'completed', a.captured); await run.ended; }
+      speaker.assignmentId = null;
+      if (run?.sandbox && !a.timeline.some((e) => e.event === 'workspace_wiped' && e.removed && e.profileDeleted)) {
+        return deny('sandbox_cleanup_failed', ids);
+      }
+      return { ok: true, data: { acceptedAt, report: a.saved.path, timeline: structuredClone(a.timeline) } };
+    }
+
+    // close: the Core ended the worker (expiry, revocation, emergency stop, crash) before any handoff. The Speaker
+    // records what it could review of the captured result, through the store, and goes idle. Nothing is restarted.
+    if (!dead) return deny('worker_still_assigned', ids);
+    if (request.note !== undefined && !isText(request.note, 1000)) return deny('bad_request', ids);
+    const record = {
+      ...baseRecord(a),
+      outcome: 'ended_by_core', endedBy: a.closedReason ?? dead, answer: null, evidence: [], summary: redact(request.note ?? ''), notes: [],
+      capturedUnconfirmed: structuredClone(a.captured), workerReports: structuredClone(a.reports), escalations: structuredClone(a.escalations),
+      decisions: structuredClone(a.decisions), savedAt: now(),
+    };
+    await a.done;
+    const saved = await writeReport(a, record, ids);
+    speaker.assignmentId = null;
+    return saved;
+  }
+
   return {
     registry,
     register,
     assign,
+    registerSpeaker,
+    delegate,
+    speakerRequest,
+    /** Whether this exact object is the principal the Core gave its Speaker (a lookalike is not). */
+    isSpeakerPrincipal: (principal) => speakerPrincipals.has(principal),
+    speaker: () => (speaker ? { speakerId: speaker.speakerId, permanent: true, assignmentId: speaker.assignmentId, idle: !speaker.assignmentId, registeredAt: speaker.registeredAt } : null),
+    timeline: (assignmentId) => structuredClone(assignments.get(assignmentId)?.timeline ?? []),
+    reportPath: reportFile,
     /** Starts a fresh run of an assignment; resolves when its process has exited ({ state, reason, result, pid }). */
     run: (assignmentId, opts) => start(assignmentId, { ...opts, resume: false }),
     /** Continues an interrupted assignment from its checkpoint, after re-checking everything from the Core's records. */
