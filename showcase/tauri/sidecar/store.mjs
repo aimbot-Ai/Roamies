@@ -100,12 +100,44 @@ export function newSession(provider, model) {
 export async function loadLatestSession() {
   let names = [];
   try { names = (await fs.readdir(SESSIONS)).filter((n) => SESSION_FILE.test(n)).sort().reverse(); } catch { return null; }
-  for (const n of names.slice(0, 5)) {
+  let tried = 0;
+  for (const n of names) {
     const s = readJson(path.join(SESSIONS, n));
+    // A Home chat (the Griffin window's Home screen, griffin-home.mjs) belongs to that screen, not to the desktop chat.
+    if (s?.surface === HOME_SURFACE) continue;
+    if (++tried > 5) break;
     // A Get to Know Me chat is its own conversation: the one from before it carries on.
     if (s?.version === 1 && Array.isArray(s.messages) && s.kind !== 'intro') return s;
   }
   return null;
+}
+
+// Home chats: sessions in this same folder and format, marked `surface: 'home'`, with a `title` and a `pinned` flag.
+// pruneSessions never archives them (see there); only an explicit deleteSession removes one.
+export const HOME_SURFACE = 'home';
+const peekSession = async (file) => {
+  try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; } // unreadable: left to readJson
+};
+
+/** Every valid session on disk (active and archived) on one surface, or all when `surface` is not given. */
+export function loadSessions({ surface } = {}) {
+  return withSessions(async () => {
+    const found = new Map();
+    const archived = (await fs.readdir(ARCHIVE, { withFileTypes: true }).catch((error) => { missing(error); return []; }))
+      .filter((entry) => entry.isDirectory()).map((entry) => path.join(ARCHIVE, entry.name));
+    for (const dir of [SESSIONS, ...archived]) {
+      const names = (await fs.readdir(dir).catch((error) => { missing(error); return []; })).filter((n) => SESSION_FILE.test(n));
+      for (const name of names) {
+        const id = name.slice(0, -5);
+        if (found.has(id) || deletedSessions.has(id)) continue;
+        const s = await peekSession(path.join(dir, name));
+        if (s?.version !== 1 || s.id !== id || !Array.isArray(s.messages)) continue;
+        if (surface !== undefined && s.surface !== surface) continue;
+        found.set(id, s);
+      }
+    }
+    return [...found.values()];
+  });
 }
 
 let sessionWork = Promise.resolve();
@@ -115,8 +147,9 @@ function withSessions(run) {
   return next;
 }
 
-export const saveSession = (s) => (s?.messages.length ? withSessions(() =>
-  deletedSessions.has(s.id) ? undefined : writeJson(path.join(SESSIONS, `${s.id}.json`), s, { afterWrite: () => sessionsChanged(s.id) })) : Promise.resolve());
+// `strict`: reject when the write fails (Home chats: the owner's message must really be on disk before the model is asked).
+export const saveSession = (s, { strict = false } = {}) => (s?.messages.length ? withSessions(() =>
+  deletedSessions.has(s.id) ? undefined : writeJson(path.join(SESSIONS, `${s.id}.json`), s, { strict, afterWrite: () => sessionsChanged(s.id) })) : Promise.resolve());
 
 const ARCHIVE = path.join(SESSIONS, 'archive');
 const foldedName = (name) => name.replace(/\.json$/, '.folded.jsonl');
@@ -143,8 +176,11 @@ export function pruneSessions({ activeSessions, onError = (error) => console.err
   const limit = activeSessions ?? configured;
   const keep = Number.isSafeInteger(limit) && limit > 0 ? limit : KEEP_SESSIONS;
   return withSessions(async () => {
-    const names = (await fs.readdir(SESSIONS).catch((error) => { missing(error); return []; }))
+    const all = (await fs.readdir(SESSIONS).catch((error) => { missing(error); return []; }))
       .filter((name) => SESSION_FILE.test(name)).sort();
+    // Home chats are the owner's saved conversations: never archived here and not counted against the limit.
+    const names = [];
+    for (const name of all) if ((await peekSession(path.join(SESSIONS, name)))?.surface !== HOME_SURFACE) names.push(name);
     const failed = [];
     for (const name of names.slice(0, Math.max(0, names.length - keep))) {
       const id = name.slice(0, -5);

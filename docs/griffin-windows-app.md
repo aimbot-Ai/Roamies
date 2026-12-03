@@ -1,8 +1,32 @@
 # Griffin on Windows: build, Desktop shortcut, icon
 
-Milestone 5 makes the Griffin window the approved 3D brain workspace (`showcase/griffin/index.html` + `brain/`), with its
-floating chat wired to the real Milestone 4 Workforce. The previous 2D workspace page is kept as
-`showcase/griffin/workspace.html`.
+The Griffin window opens on **Home** (`showcase/griffin/index.html` + `home/`): the live 3D brain in the centre, the
+greeting, and the "Message Griffin" composer, with a slide-over sidebar for New, Pinned, Chats and Search (see Home below).
+Milestone 5's 3D brain workspace, with its floating chat wired to the real Milestone 4 Workforce, is kept as
+`showcase/griffin/brain.html` (+ `brain/`), and the earlier 2D workspace page as `showcase/griffin/workspace.html`.
+
+## Home
+
+- **Chats are ordinary sessions** in the one session store (`sidecar/store.mjs`, `Data/sessions/`), marked
+  `surface: "home"` with a `title` and a `pinned` flag; `sidecar/griffin-home.mjs` serves them to the window. There is no
+  second chat database, and the Core's chat memory indexes Home chats like any other conversation.
+- **New** is window-only until the first message: sending creates and saves the chat (with the message) before the
+  model is asked, so an empty New chat writes nothing.
+- **Replies** come from the Core's local model path (`sidecar/neuron-model.mjs`: Ollama on loopback only, the same
+  model as the Workforce), with Griffin Core evidence from local memory (no web search from Home). If the model fails
+  (Ollama down, HTTP error, timeout, Stop) the message stays saved, no reply is saved, and the window shows the error
+  with **Retry**.
+- **Pinned** is a flag on the chat: the same chat (same ID and messages), never a copy. Unpinning leaves it in Chats.
+- **Retention**: `pruneSessions` never archives Home chats and doesn't count them against its limit
+  (`GRIFFIN_ACTIVE_SESSIONS`, 60 by default); only an explicit delete removes one. They live in the data folder, apart
+  from the Neuron sandbox workspaces (`%TEMP%\griffin-neuron-sandbox`), so worker wipes and the emergency stop never
+  touch them. The desktop chat never resumes a Home chat.
+- **Search** (sidebar, or the search icon / Ctrl+K) scans Home chat titles and message text locally: no model, no network.
+- The shortcut icons, the computer pill, + and the mic are visual only in this build ("Coming soon"). Speaker,
+  Workforce and Projects are shown disabled.
+- The brain is `brain/brain.js` unchanged (all points), with Home's opening camera pulled back so the whole brain fits
+  between the wordmark and the greeting (`home/home-brain.js`); orbit and zoom work as before. With a chat open it
+  dims behind the messages. `window.__homeBrain` reports its load state.
 
 ## Build Griffin.exe
 

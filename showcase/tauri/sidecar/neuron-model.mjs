@@ -40,15 +40,19 @@ export function createOllamaAdapter({
     disclaimer,
     demo,
     provider: 'ollama (local)',
-    async chat({ system, user, maxTokens = 1024, signal }) {
+    // `messages` (earlier turns, { role: 'user' | 'assistant', content }) replaces the single `user` turn, and
+    // `json: false` asks for plain text: both are for Griffin's Home chat (griffin-home.mjs). The Core's broker keeps
+    // the defaults (one user turn, strict JSON).
+    async chat({ system, user, messages, json = true, maxTokens = 1024, signal }) {
+      const turns = Array.isArray(messages) ? messages.map(({ role, content }) => ({ role, content })) : [{ role: 'user', content: user }];
       const res = await fetchImpl(endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         signal,
         body: JSON.stringify({
-          model, stream: false, think: false, format: 'json', keep_alive: keepAlive,
+          model, stream: false, think: false, ...(json ? { format: 'json' } : {}), keep_alive: keepAlive,
           options: { temperature: 0, top_k: 1, seed, num_ctx: numCtx, num_predict: Math.max(16, Math.min(maxTokens, 4096)) },
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          messages: [{ role: 'system', content: system }, ...turns],
         }),
       });
       if (!res.ok) throw new ModelError('model_http', `local model answered HTTP ${res.status}`);

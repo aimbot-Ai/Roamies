@@ -60,6 +60,7 @@ import { createChatMemory } from './chat-memory.mjs';
 import { applyCoreCorrection, coreResponseFilter, coreRules, formatCoreFact, prepareCoreTurn } from './griffin-core.mjs';
 import { createAttachments } from './attachments.mjs';
 import { createTaskBridge } from './griffin-task-bridge.mjs';
+import { createHomeChats } from './griffin-home.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents, publishCoreEvent } from './app-events.mjs';
 import { coreActivity, toolActivity } from './cognitive-activity.mjs';
@@ -113,6 +114,16 @@ const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', s
 });
 // The Griffin window's two-file reasoning tasks (Milestone 5): the real Neuron Core, Speaker and sandboxed worker.
 const taskBridge = createTaskBridge({ send: appEvents.send });
+// The Griffin window's Home chats: saved sessions on the Home surface, answered by the Core's local model (loopback
+// Ollama), with Griffin Core evidence from local memory only (no web search from Home).
+const homeChats = createHomeChats({
+  send: appEvents.send,
+  prepareTurn: async (text, signal) => {
+    const facts = pickFacts(text);
+    const { context } = await prepareCoreTurn(text, { chatMemory, signal, facts });
+    return { context, facts };
+  },
+});
 // Allow prompts: each is answered once, from whichever window gets there first. A question nobody answers counts as a
 // no after ten minutes, a background agent's after a day.
 const AGENT_ASK_TTL = 24 * 3600_000;
@@ -3338,6 +3349,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     emitActivity({ regionId: 'spinal_cord', capability: 'routing', phase: 'progress' });
   }
   if (taskBridge.handle(m)) return;
+  if (homeChats.handle(m)) return;
   if (m.type === 'app_subscribe') appEvents.subscribe(m.source, m);
   else if (m.type === 'settings_set' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80 && Number.isSafeInteger(m.expectedRevision)) {
     const { source, requestId, key, value, expectedRevision } = m;
