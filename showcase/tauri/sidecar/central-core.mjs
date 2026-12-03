@@ -10,9 +10,26 @@ export const localProjectPolicy = () => true;
 /** Any policy, with the owner (unless previewing a plan) always allowed. Anyone else is up to the policy. */
 export const ownerMayAll = (policy) => (request) => request.entitlements.tier === 'owner' || policy(request);
 
-export function createCentralCore({ emit = () => {}, entitlementsOf = getEntitlements, policy = localProjectPolicy } = {}) {
+// Neuron principals: made only by the Neuron Core (neuron-core.mjs) for the workers it registers. They are never accounts,
+// so the permissive account policy above never reaches them; a Neuron gets project access only through `neuronGrants`,
+// which denies everything unless the app explicitly grants it. An object that only looks like one isn't in the map.
+const neuronPrincipals = new WeakMap();
+export function neuronPrincipal(neuronId) {
+  const principal = Object.freeze({ neuronId });
+  neuronPrincipals.set(principal, neuronId);
+  return principal;
+}
+export const isNeuronPrincipal = (principal) => neuronPrincipals.has(principal);
+export const denyNeurons = () => false;
+
+export function createCentralCore({ emit = () => {}, entitlementsOf = getEntitlements, policy = localProjectPolicy, neuronGrants = denyNeurons } = {}) {
   const mayAccess = (account, projectId, action) => {
-    if (!isAccount(account) || !PROJECT_ACTIONS.includes(action)) return false;
+    if (!PROJECT_ACTIONS.includes(action)) return false;
+    if (isNeuronPrincipal(account)) {
+      try { return neuronGrants({ neuronId: neuronPrincipals.get(account), projectId, action }) === true; }
+      catch { return false; }
+    }
+    if (!isAccount(account)) return false;
     try { return policy({ account, entitlements: entitlementsOf(account), projectId, action }) === true; }
     catch { return false; } // a check that fails is a no
   };
