@@ -1,7 +1,8 @@
-// Neuron Milestone 1 demo: one local, read-only evidence Neuron under the Core, end to end, with plain `node`:
+// Neuron demo (Milestones 1 and 2): one local, read-only evidence Neuron under the Core, end to end, with plain `node`:
 //   node showcase/tauri/sidecar/neuron-demo.mjs
 // Uses a temporary data folder (never ~/Roamies/Data), real repo files, no model, no network. Prints PASS/FAIL lines
-// and exits non-zero if any check fails.
+// and exits non-zero if any check fails. On Windows every run is inside the OS sandbox (neuron-sandbox.mjs), and part 7
+// shows a hostile Neuron with Node's permission model off failing to get out of it.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,7 +36,7 @@ function setup(opts = {}) {
   return { core, neuronId, until, ...core.assign(neuronId, TASK) };
 }
 
-console.log(`Neuron M1 demo. Data folder: ${TMP}`);
+console.log(`Neuron demo. Data folder: ${TMP}`);
 console.log(`Question: ${TASK.question}`);
 console.log(`Allowlist: ${TASK.allowedFiles.map(rel).join(', ')}\n`);
 
@@ -90,7 +91,7 @@ await probeCore.run(probeTask.assignment.assignmentId);
 const probeLog = probeCore.audit();
 const probeReads = probeLog.filter((e) => e.event === 'grant' && e.op === 'read').length;
 const probeDenies = probeLog.filter((e) => e.event === 'deny').length;
-console.log(`   Hostile Neuron over IPC: ${probeDenies} requests denied, ${probeReads} read granted (its own allowlisted file)`);
+console.log(`   Hostile Neuron over the broker channel: ${probeDenies} requests denied, ${probeReads} read granted (its own allowlisted file)`);
 check('out-of-scope, traversal, device/UNC, case, stream and relative paths denied', decisions.every(([, d]) => !d.ok) && probeReads === 1 && probeDenies >= 25);
 
 // 4. Expired
@@ -129,6 +130,53 @@ fs.writeFileSync(file, JSON.stringify(cp));
 const tampered = await six.core.resume(six.assignment.assignmentId);
 console.log(`\n6. Tampered checkpoint: resume -> ${tampered.state}/${tampered.reason}; Neuron state=${six.core.status(six.neuronId).state}`);
 check('tampered checkpoint denied', tampered.state === 'denied' && tampered.reason === 'checkpoint_tampered');
+
+// 7. The OS sandbox (Windows): every run above was already inside it. Here a hostile Neuron with Node's permission model
+// OFF tries to read host files and credentials and reach the network directly, and the OS stops it.
+if (process.platform === 'win32') {
+  const { prepareSandbox, cleanupSandbox, sandboxHelper } = await import('./neuron-sandbox.mjs');
+  const dgram = await import('node:dgram');
+  const net = await import('node:net');
+  fs.mkdirSync(path.join(TMP, 'home', '.ssh'), { recursive: true });
+  fs.mkdirSync(path.join(TMP, 'home', '.gg'), { recursive: true });
+  fs.writeFileSync(path.join(TMP, 'home', '.ssh', 'id_ed25519'), 'fake key\n');
+  fs.writeFileSync(path.join(TMP, 'home', '.env'), 'API_KEY=fake\n');
+  fs.writeFileSync(path.join(TMP, 'home', '.gg', 'auth.json'), '{"token":"fake"}\n');
+  const held = setup({ dir: path.join(TMP, 'data', 'neurons') });
+  await held.core.run(held.assignment.assignmentId, { pauseAfterFiles: 1 }); // a real checkpoint for it to go after
+  const other = prepareSandbox({ helper: sandboxHelper(), files: [path.join(path.dirname(PROBE), 'neuron-hang-worker.mjs')], recordsDir: path.join(TMP, 'other') });
+  fs.renameSync(path.join(other.workspace, 'neuron-hang-worker.mjs'), path.join(other.workspace, 'neuron-worker.mjs'));
+  let reached = 0;
+  const server = net.createServer((s) => { reached++; s.destroy(); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const udp = dgram.createSocket('udp4');
+  udp.on('message', (m, from) => { reached++; udp.send(m, from.port, from.address); });
+  await new Promise((r) => udp.bind(0, '127.0.0.1', r));
+  const events = [];
+  const hostile = createNeuronCore({ workerPath: fileURLToPath(new URL('./test/neuron-escape-worker.mjs', import.meta.url)), workerLibs: [], nodePermission: false, onEvent: (e) => events.push(e) });
+  const hn = hostile.register('evidence').neuronId;
+  const goal = JSON.stringify({ d: TMP, h: os.homedir(), c: held.assignment.assignmentId, w: other.workspace, p: server.address().port, u: udp.address().port });
+  const ha = hostile.assign(hn, { ...TASK, goal });
+  await hostile.run(ha.assignment.assignmentId);
+  server.close();
+  udp.close();
+  cleanupSandbox(other);
+  const started = events.find((e) => e.type === 'sandbox' && e.phase === 'started');
+  const cleaned = events.find((e) => e.type === 'sandbox' && e.phase === 'cleaned');
+  const line = events.filter((e) => e.type === 'worker_stderr').map((e) => e.text).join('').split('\n').find((l) => l.startsWith('ESCAPE-REPORT '));
+  const report = line ? JSON.parse(line.slice(14)) : { reads: {}, net: {}, other: {}, controls: {} };
+  console.log(`\n7. OS sandbox: AppContainer ${started?.sid}, no capabilities, in a Job Object; Node permissions off`);
+  for (const [k, v] of Object.entries(report.reads)) console.log(`     read  ${k.padEnd(20)} ${v}`);
+  for (const [k, v] of Object.entries(report.net)) console.log(`     net   ${k.padEnd(20)} ${v}`);
+  console.log(`     spawn a process          ${report.other.spawn}`);
+  console.log(`     environment              ${report.other.env?.join(', ')}`);
+  console.log(`     controls                 own script ${report.controls.ownScript}, own workspace ${report.controls.writeOwnWorkspace}, broker ${report.other.broker}`);
+  console.log(`   Afterwards: profile deleted=${cleaned?.profileDeleted}, workspace wiped=${cleaned?.workspaceRemoved}`);
+  const blocked = Object.values(report.reads).length >= 10 && Object.values(report.reads).every((v) => v === 'EPERM' || v === 'EACCES')
+    && Object.values(report.net).every((v) => !/^(CONNECTED|ANSWERED|RESOLVED|HTTP)/.test(v)) && reached === 0 && report.other.spawn !== 'SPAWNED';
+  check('OS sandbox blocks direct host-file, credential and network access without Node permissions', blocked && report.other.nodePermission === false && report.other.broker === 'ok');
+  check('sandbox profile and workspace removed after the run', cleaned?.profileDeleted === true && cleaned?.workspaceRemoved === true && !fs.existsSync(started.workspace));
+}
 
 const credentialsLogged = [one, two, three, four, five, six].some((s) => JSON.stringify(s.core.audit()).includes(s.credential));
 check('no credential in any audit log', !credentialsLogged);

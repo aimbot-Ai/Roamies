@@ -30,7 +30,10 @@ case "$TRIPLE" in
     for h in voice hands; do
       cargo build --release --locked --manifest-path "src-tauri/$h-win/Cargo.toml" --target "$TRIPLE"
       cp "src-tauri/$h-win/target/$TRIPLE/release/roamies-$h.exe" "src-tauri/binaries/roamies-$h-$TRIPLE.exe"
-    done ;;
+    done
+    # The Neuron sandbox launcher (AppContainer + Job Object) the sidecar runs Neuron workers in.
+    cargo build --release --locked --manifest-path src-tauri/neuron-sandbox-win/Cargo.toml --target "$TRIPLE"
+    cp "src-tauri/neuron-sandbox-win/target/$TRIPLE/release/griffin-neuron-sandbox.exe" "src-tauri/binaries/griffin-neuron-sandbox-$TRIPLE.exe" ;;
   *-linux-*)
     mkdir -p src-tauri/binaries
     cargo build --release --locked --manifest-path src-tauri/voice-win/Cargo.toml --target "$TRIPLE"

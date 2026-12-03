@@ -10,12 +10,16 @@
 // - Broker: deny by default. Each request (hello, read, checkpoint, result) is checked for credential, identity,
 //   assignment, expiry, revocation, the live process channel and, for reads, the exact path allowlist. There is no write,
 //   exec or extend operation at all.
-// - The Neuron runs as a separate child process under Node's permission model, so stopping it never depends on its own
-//   loop: emergencyStop kills its process tree and revokes the assignment for good.
+// - The Neuron runs as a separate process, so stopping it never depends on its own loop: emergencyStop kills it and
+//   revokes the assignment for good. On Windows that process is inside an OS sandbox (neuron-sandbox.mjs): a fresh
+//   AppContainer with no capabilities and a Job Object, in a disposable workspace, so the OS (not Node) stops it reading
+//   host files or credentials and reaching any network; the emergency stop closes the job, and the kernel kills it.
+//   Node's permission model stays on inside it as a second layer. Elsewhere it runs under Node's permission model only.
+//   Either way its only channel is its stdin/stdout: one JSON message per line, the Core's broker on the other end.
 // - Checkpoints go through store.mjs (writeJson/readJson) under the data folder, tagged with an HMAC under a key only the
 //   Core holds. A checkpoint carries progress, never permissions: on resume everything is re-checked from the Core's own
 //   records, and tampered, replayed or foreign checkpoints are refused.
-import { fork, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,6 +29,7 @@ import { neuronPrincipal } from './central-core.mjs';
 import { dataPaths } from './datadir.mjs';
 import { redact } from './diagnostics.mjs';
 import { excerptOf, linesOf, MAX_EVIDENCE, supports } from './neuron-evidence.mjs';
+import { cleanupSandbox, DEFAULT_MEMORY_MB, DEFAULT_SANDBOX_ROOT, prepareSandbox, sandboxHelper, spawnInSandbox, sweepSandboxes } from './neuron-sandbox.mjs';
 import { BLOCK, checkRead as safetyCheckRead } from './safety.mjs';
 import { readJson, writeJson } from './store.mjs';
 
@@ -47,6 +52,8 @@ const OPS = new Set(['hello', 'read', 'checkpoint', 'result']);
 const WORKER = fileURLToPath(new URL('./neuron-worker.mjs', import.meta.url));
 const WORKER_LIBS = [fileURLToPath(new URL('./neuron-evidence.mjs', import.meta.url))];
 const PERMISSION_FLAG = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
+const MAX_LINE = 1 << 20; // one broker message; a worker that sends more without a newline is cut off
+const OS_SANDBOXES = new Set(['appcontainer', 'none']);
 
 export class NeuronError extends Error {
   constructor(code, message = code) { super(message); this.code = code; }
@@ -90,10 +97,32 @@ function canonicalFile(p, coreDir) {
   return { canonical, dev: st.dev, ino: st.ino };
 }
 
-function killTree(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+const exited = (child) => child.exitCode !== null || child.signalCode !== null;
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/** Ends a run's process without its help. Sandboxed: TerminateProcess on the launcher, which holds the only handle to
+ *  the job, so the kernel kills the worker (KILL_ON_JOB_CLOSE). Otherwise: the process tree. */
+function kill(run) {
+  const { child } = run;
+  if (!child || exited(child)) return;
+  if (!run.sandbox && process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
   try { child.kill('SIGKILL'); } catch { /* already gone */ }
+}
+
+/** Splits a stream into lines, calling onLine for each; onOverflow if a line grows past MAX_LINE. */
+function readLines(stream, onLine, onOverflow) {
+  let buffered = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk) => {
+    buffered += chunk;
+    let i;
+    while ((i = buffered.indexOf('\n')) !== -1) {
+      const line = buffered.slice(0, i).replace(/\r$/, '');
+      buffered = buffered.slice(i + 1);
+      if (line) onLine(line);
+    }
+    if (buffered.length > MAX_LINE) { buffered = ''; onOverflow(); }
+  });
 }
 
 export function createNeuronCore({
@@ -103,9 +132,16 @@ export function createNeuronCore({
   defaultTtlMs = DEFAULT_TTL_MS,
   workerPath = WORKER,
   workerLibs = WORKER_LIBS,
-  sandbox = true,
+  // 'appcontainer' (the default on Windows; required, never silently dropped) or 'none' (elsewhere).
+  osSandbox = process.platform === 'win32' ? 'appcontainer' : 'none',
+  nodePermission = true, // Node's permission model inside the process, on top of the OS sandbox
+  sandboxLauncher = sandboxHelper(),
+  sandboxRoot = DEFAULT_SANDBOX_ROOT,
+  workerMemoryMb = DEFAULT_MEMORY_MB,
   onEvent = () => {},
 } = {}) {
+  if (!OS_SANDBOXES.has(osSandbox)) throw new NeuronError('bad_option', `osSandbox must be one of ${[...OS_SANDBOXES].join(', ')}`);
+  if (osSandbox === 'appcontainer' && process.platform !== 'win32') throw new NeuronError('bad_option', 'AppContainer sandboxes are Windows only');
   const neurons = new Map(); // neuronId -> { neuronId, slot, role, state, reason, principal, run }
   const assignments = new Map(); // assignmentId -> record (credential kept as a hash only)
   const byCredential = new Map(); // sha256(credential) hex -> assignmentId
@@ -113,10 +149,11 @@ export function createNeuronCore({
   const auditLog = [];
   const checkpointFile = (assignmentId) => path.join(dir, 'checkpoints', `${assignmentId}.json`);
   const auditFile = path.join(dir, 'audit.json');
+  const sandboxRecords = path.join(dir, 'sandboxes');
 
   function audit(event, fields = {}) {
     const entry = { at: new Date(now()).toISOString(), event };
-    for (const k of ['op', 'neuronId', 'assignmentId', 'reason', 'file', 'slot', 'pid']) {
+    for (const k of ['op', 'neuronId', 'assignmentId', 'reason', 'file', 'slot', 'pid', 'sid']) {
       if (fields[k] !== undefined && fields[k] !== null) entry[k] = typeof fields[k] === 'string' ? redact(fields[k]).slice(0, 300) : fields[k];
     }
     auditLog.push(entry);
@@ -419,15 +456,57 @@ export function createNeuronCore({
 
   // ---------- running ----------
 
+  // Leftovers of a Core that died mid-run (its profiles and workspaces) are cleaned up before anything new starts.
+  if (osSandbox === 'appcontainer' && sandboxLauncher) {
+    try {
+      for (const name of sweepSandboxes({ helper: sandboxLauncher, root: sandboxRoot, recordsDir: sandboxRecords })) audit('sandbox_swept', { reason: name });
+    } catch { /* best effort; each run still gets its own fresh sandbox */ }
+  }
+
+  /** Ends a run from the Core's side. The run settles only once its process is gone and its sandbox cleaned up. */
   function stopRun(n, reason, state, result = null) {
     const run = n.run;
     if (!run) { setState(n, state, reason); return; }
     n.run = null;
     run.stopped = true;
-    killTree(run.child);
+    kill(run);
     setState(n, state, state === 'completed' ? null : reason);
     // The run is over once its process is gone, not when it's been asked to go.
-    waitExit(run.child).then(() => run.settle({ state, reason: state === 'completed' ? null : reason, result, pid: run.child.pid }));
+    run.ended.then(() => run.settle({ state, reason: state === 'completed' ? null : reason, result, pid: run.pid }));
+  }
+
+  /** Waits for the run's process (and, sandboxed, the worker inside the job) to be gone, then wipes the sandbox. */
+  async function teardown(run) {
+    await waitExit(run.child);
+    if (!run.sandbox) return;
+    // The launcher held the only job handle, so its exit kills the worker; this waits for the kernel to finish that.
+    const deadline = Date.now() + 5000;
+    while (run.pid && isAlive(run.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    const ids = { neuronId: run.neuronId, assignmentId: run.assignmentId, pid: run.pid };
+    if (run.pid && isAlive(run.pid)) audit('sandbox_kill_timeout', ids);
+    const cleaned = cleanupSandbox(run.sandbox);
+    audit('sandbox_cleanup', { ...ids, sid: run.sandbox.sid, reason: cleaned.profileDeleted && cleaned.workspaceRemoved ? 'clean' : `profile ${cleaned.profileDeleted}, workspace ${cleaned.workspaceRemoved}` });
+    onEvent({ type: 'sandbox', phase: 'cleaned', ...ids, sid: run.sandbox.sid, profile: run.sandbox.name, workspace: run.sandbox.workspace, ...cleaned });
+  }
+
+  /** Starts the worker process: inside the OS sandbox (Windows) or as a plain child, Node's permission model either way. */
+  function launch(a) {
+    const permission = (files) => (nodePermission ? [PERMISSION_FLAG, ...files.map((f) => `--allow-fs-read=${f}`)] : []);
+    if (osSandbox === 'appcontainer') {
+      const sb = prepareSandbox({ helper: sandboxLauncher, root: sandboxRoot, files: [workerPath, ...workerLibs], recordsDir: sandboxRecords });
+      // The worker loads its scripts from its own workspace. --preserve-symlinks keeps Node from resolving their real
+      // path by walking up from C:\, which the AppContainer may not even look at.
+      const args = ['--preserve-symlinks', '--preserve-symlinks-main', ...permission(sb.files), sb.files[0]];
+      try {
+        return { child: spawnInSandbox(sb, args, { memoryMb: workerMemoryMb }), sandbox: sb };
+      } catch (e) {
+        cleanupSandbox(sb);
+        throw e;
+      }
+    }
+    const env = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {};
+    const child = spawn(process.execPath, [...permission([workerPath, ...workerLibs]), workerPath], { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
+    return { child, sandbox: null };
   }
 
   function start(assignmentId, { resume = false, pauseAfterFiles = 0, stepDelayMs = 0 } = {}) {
@@ -450,33 +529,57 @@ export function createNeuronCore({
       checkpoint = loaded.checkpoint;
     } else if (a.checkpointSeq) return refuse('use_resume');
 
-    const execArgv = sandbox ? [PERMISSION_FLAG, ...[workerPath, ...workerLibs].map((f) => `--allow-fs-read=${f}`)] : [];
-    const env = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {};
-    const child = fork(workerPath, [], { execArgv, env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'], serialization: 'json', windowsHide: true });
+    // No OS sandbox, no run: a missing or broken launcher never falls back to running the worker unsandboxed.
+    let launched;
+    try { launched = launch(a); } catch (e) { audit('sandbox_error', { neuronId: a.neuronId, assignmentId, reason: e.message }); return refuse('sandbox_unavailable'); }
+    const { child, sandbox } = launched;
     let settle;
     const done = new Promise((r) => { settle = r; });
-    const run = { child, assignmentId, pauseAfterFiles, progressFiles: checkpoint?.completedWork.length ?? 0, stopped: false, settle };
+    const run = {
+      child, sandbox, neuronId: a.neuronId, assignmentId, pauseAfterFiles, progressFiles: checkpoint?.completedWork.length ?? 0, stopped: false, settle,
+      pid: sandbox ? null : child.pid, // sandboxed: the worker's own pid, from the launcher's header
+    };
+    run.ended = teardown(run);
     n.run = run;
     setState(n, 'working');
-    audit(resume ? 'resume' : 'run', { neuronId: a.neuronId, assignmentId, pid: child.pid });
-    child.on('message', async (message) => {
-      const reply = await broker(message, child);
-      if (!run.stopped && child.connected && isPlain(message) && Number.isInteger(message.rid)) child.send({ rid: message.rid, ...reply });
-    });
+    audit(resume ? 'resume' : 'run', { neuronId: a.neuronId, assignmentId, pid: child.pid, sid: sandbox?.sid });
+    const send = (message) => { if (!run.stopped && child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`); };
+    child.stdin.on('error', () => {}); // a worker that's gone; 'exit' handles it
+
     // The process ended (or never started) without the Core ending it: the run failed, but the assignment and its
     // checkpoint remain, so resume() can continue it while the assignment is live.
     const lost = (reason) => {
       if (run.stopped) return;
       n.run = null;
       run.stopped = true;
-      killTree(child);
+      kill(run);
       audit('fail', { neuronId: a.neuronId, assignmentId, reason });
       setState(n, 'failed', 'worker_exited');
-      settle({ state: 'failed', reason: 'worker_exited', result: null, pid: child.pid });
+      run.ended.then(() => settle({ state: 'failed', reason: 'worker_exited', result: null, pid: run.pid }));
     };
+    let header = !sandbox;
+    readLines(child.stdout, async (line) => {
+      if (!header) {
+        // The launcher's line, written while the worker was still suspended: nothing from the worker comes before it.
+        header = true;
+        let h = null;
+        try { h = JSON.parse(line); } catch { /* below */ }
+        if (!h?.ok || !Number.isInteger(h.pid) || h.sid !== sandbox.sid) return lost(`sandbox_start ${redact(String(h?.error ?? 'bad header')).slice(0, 200)}`);
+        run.pid = h.pid;
+        audit('sandbox', { neuronId: a.neuronId, assignmentId, pid: h.pid, sid: h.sid });
+        onEvent({ type: 'sandbox', phase: 'started', neuronId: a.neuronId, assignmentId, pid: h.pid, launcherPid: child.pid, sid: h.sid, profile: sandbox.name, workspace: sandbox.workspace });
+        return;
+      }
+      let message = null;
+      try { message = JSON.parse(line); } catch { /* malformed: the broker says so */ }
+      const reply = await broker(message, child);
+      if (!run.stopped && isPlain(message) && Number.isInteger(message.rid)) send({ rid: message.rid, ...reply });
+    }, () => lost('worker_protocol'));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (text) => onEvent({ type: 'worker_stderr', neuronId: a.neuronId, assignmentId, text: redact(text).slice(0, 4000) }));
     child.on('exit', (code, signal) => lost(`worker_exited ${code ?? signal}`));
     child.on('error', (e) => lost(`worker_error ${e.code ?? 'unknown'}`));
-    child.send({
+    send({
       type: 'start', credential: credentials.get(assignmentId), neuronId: a.neuronId, assignmentId, goal: a.goal, question: a.question,
       candidates: a.candidates, cues: a.cues, files: a.files.map((f) => f.canonical), checkpoint, stepDelayMs,
     });
@@ -484,16 +587,16 @@ export function createNeuronCore({
   }
 
   function waitExit(child) {
-    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    if (exited(child)) return Promise.resolve();
     return new Promise((r) => child.once('exit', () => r()));
   }
 
-  /** Kills the Neuron's process tree and revokes its assignments for good, without asking the Neuron. */
+  /** Kills the Neuron's process (sandboxed: its whole job) and revokes its assignments for good, without asking it. */
   async function emergencyStop(target, reason = 'emergency_stop') {
     const a = assignments.get(target);
     const n = neurons.get(target) ?? (a && neurons.get(a.neuronId));
     if (!n) { audit('deny', { op: 'emergency_stop', reason: 'unknown_target' }); return { stopped: false, reason: 'unknown_target' }; }
-    const child = n.run?.child ?? null;
+    const run = n.run;
     const revoked = [];
     for (const x of assignments.values()) {
       if (x.neuronId !== n.neuronId || x.revoked) continue;
@@ -502,9 +605,9 @@ export function createNeuronCore({
     }
     if (n.run) stopRun(n, 'emergency_stop', 'offline');
     else setState(n, 'offline', 'emergency_stop');
-    audit('stop', { neuronId: n.neuronId, reason: String(reason).slice(0, 200), pid: child?.pid });
-    if (child) await waitExit(child);
-    return { stopped: true, neuronId: n.neuronId, pid: child?.pid ?? null, revoked };
+    audit('stop', { neuronId: n.neuronId, reason: String(reason).slice(0, 200), pid: run?.pid, sid: run?.sandbox?.sid });
+    if (run) await run.ended;
+    return { stopped: true, neuronId: n.neuronId, pid: run?.pid ?? null, revoked };
   }
 
   return {
@@ -550,7 +653,11 @@ export function createNeuronCore({
     status(neuronId) {
       const n = neurons.get(neuronId);
       if (!n) return null;
-      return { neuronId, slot: n.slot, role: n.role, state: n.state, reason: n.reason, assignmentId: n.run?.assignmentId ?? null, pid: n.run?.child.pid ?? null };
+      const sb = n.run?.sandbox;
+      return {
+        neuronId, slot: n.slot, role: n.role, state: n.state, reason: n.reason, assignmentId: n.run?.assignmentId ?? null, pid: n.run?.pid ?? null,
+        sandbox: sb ? { kind: 'appcontainer', sid: sb.sid, profile: sb.name, workspace: sb.workspace, launcherPid: n.run.child.pid } : null,
+      };
     },
     assignment: (assignmentId) => { const a = assignments.get(assignmentId); return a ? publicAssignment(a) : null; },
     checkpointPath: checkpointFile,

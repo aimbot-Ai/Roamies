@@ -40,6 +40,13 @@ jobs:
         working-directory: showcase/tauri/sidecar
         run: npm ci
 
+      # The Neuron sandbox launcher (AppContainer + Job Object): on Windows the sidecar's Neuron tests run the evidence
+      # Neuron inside it, and fail rather than skip without it. Small (windows-sys only), so it's built here with the
+      # runner's own Rust, ahead of the toolchain setup below.
+      - name: Build the Windows Neuron sandbox launcher
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked --manifest-path src-tauri/neuron-sandbox-win/Cargo.toml --target x86_64-pc-windows-msvc
+
       - name: Test sidecar
         working-directory: showcase/tauri/sidecar
         run: npm test
@@ -72,6 +79,7 @@ jobs:
             showcase/tauri/src-tauri -> target
             showcase/tauri/src-tauri/voice-win -> target
             showcase/tauri/src-tauri/hands-win -> target
+            showcase/tauri/src-tauri/neuron-sandbox-win -> target
 
       # Copies the web files into dist/, bundles the sidecar, then `cargo build` (debug). On macOS this also
       # compiles the Swift helpers; on Windows it builds the voice and hands helpers first, on Linux the voice helper
@@ -138,6 +146,10 @@ jobs:
         run: |
           cargo test --release --locked --manifest-path src-tauri/hands-win/Cargo.toml --target x86_64-pc-windows-msvc
           src-tauri/binaries/roamies-hands-x86_64-pc-windows-msvc.exe --self-test
+
+      - name: Test the Windows Neuron sandbox launcher
+        if: runner.os == 'Windows'
+        run: cargo test --release --locked --manifest-path src-tauri/neuron-sandbox-win/Cargo.toml --target x86_64-pc-windows-msvc
 
       # The real helper against a real app (Notepad): list, locate, capture, read, fill, read back, OCR (skipped with a
       # reason when the runner has no OCR language) and refusing a terminal.

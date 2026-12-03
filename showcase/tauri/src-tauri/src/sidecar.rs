@@ -55,6 +55,8 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     cmd.arg(&script)
         .env("ROAMIES_VERSION", app.package_info().version.to_string())
         .env("ROAMIES_HANDS", helper_binary("roamies-hands").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+        // The OS sandbox launcher for Neuron workers (Windows; sidecar/neuron-sandbox.mjs). Empty and unused elsewhere.
+        .env("GRIFFIN_NEURON_SANDBOX", helper_binary("griffin-neuron-sandbox").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);

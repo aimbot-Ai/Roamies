@@ -1,5 +1,6 @@
 // Neuron Core, Core-side rules: the six-slot registry, assignments, deny-by-default broker, the read-only path allowlist,
-// expiry and revocation, Neuron principals in the Central Core, and a hostile Neuron over the real IPC channel.
+// expiry and revocation, Neuron principals in the Central Core, and a hostile Neuron over the real broker channel
+// (its stdin/stdout).
 // Everything is local and deterministic (no model, no network). Run: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -249,7 +250,7 @@ test('Neuron principals get no project access unless explicitly granted; account
   assert.equal(broken.canAccessProject(principal, 'p1', 'read'), false, 'a grant check that fails is a no');
 });
 
-test('a hostile Neuron over the real IPC channel gets nothing beyond its allowlist', async () => {
+test('a hostile Neuron over the real broker channel gets nothing beyond its allowlist', async () => {
   const core = newCore({ workerPath: PROBE, workerLibs: [] });
   const { neuronId } = core.register('evidence');
   const { assignment, credential } = core.assign(neuronId, spec());
@@ -271,4 +272,12 @@ test('a hostile Neuron over the real IPC channel gets nothing beyond its allowli
   assert.deepEqual(core.assignment(assignment.assignmentId).allowedFiles, assignment.allowedFiles);
   assert.equal(core.assignment(assignment.assignmentId).expiresAt, assignment.expiresAt);
   assert.ok(!JSON.stringify(core.audit()).includes(credential));
+  // On Windows all of that came from inside the OS sandbox, which was wiped afterwards.
+  if (process.platform === 'win32') {
+    const sandboxed = core.audit().filter((e) => e.event === 'sandbox');
+    assert.equal(sandboxed.length, 1);
+    assert.match(sandboxed[0].sid, /^S-1-15-2(-\d+){7}$/);
+    assert.ok(core.audit().some((e) => e.event === 'sandbox_cleanup' && e.sid === sandboxed[0].sid && e.reason === 'clean'));
+  }
 });
+

@@ -29,10 +29,12 @@ const SECRET = path.join(ROOT, 'showcase', 'tauri', 'sidecar', 'neuron-core.mjs'
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const until = (core, predicate) => new Promise((resolve) => core.events.push((e) => predicate(e) && resolve(e)));
 
+const cores = []; // every Core this file makes, for the check at the end that each run was inside the OS sandbox
 function newCore(opts = {}) {
   const listeners = [];
   const core = createNeuronCore({ onEvent: (e) => listeners.forEach((l) => l(e)), ...opts });
   core.events = listeners;
+  cores.push(core);
   return core;
 }
 function start(opts) {
@@ -236,4 +238,25 @@ test('a checkpoint cannot be replayed, or carried onto another assignment or ano
   const other = await interrupted();
   const stranger = newCore();
   assert.deepEqual(await stranger.resume(other.assignment.assignmentId), { state: 'denied', reason: 'unknown_assignment' });
+});
+
+// Milestone 2: on Windows, every run and resume above (completion, pause and resume, interruption, emergency stop,
+// expiry, checkpoints) happened inside the OS sandbox, each in its own AppContainer, and each was cleaned up after.
+test('on Windows every run above was inside its own AppContainer, wiped afterwards', { skip: process.platform !== 'win32' && 'the OS sandbox is Windows only' }, () => {
+  let runs = 0;
+  const sids = new Set();
+  for (const core of cores) {
+    const log = core.audit();
+    const started = log.filter((e) => e.event === 'run' || e.event === 'resume');
+    const sandboxed = log.filter((e) => e.event === 'sandbox');
+    const cleaned = log.filter((e) => e.event === 'sandbox_cleanup');
+    assert.equal(sandboxed.length, started.length, 'one AppContainer per run and per resume');
+    assert.ok(started.every((e) => /^S-1-15-2(-\d+){7}$/.test(e.sid ?? '')), 'every run was started with an AppContainer SID');
+    assert.ok(sandboxed.every((e, i) => e.sid === started[i].sid && Number.isInteger(e.pid)));
+    assert.deepEqual(cleaned.map((e) => [e.sid, e.reason]), sandboxed.map((e) => [e.sid, 'clean']), 'each sandbox wiped after its run');
+    for (const e of sandboxed) sids.add(e.sid);
+    runs += started.length;
+  }
+  assert.ok(runs >= 20, `runs checked: ${runs}`);
+  assert.equal(sids.size, runs, 'no AppContainer was reused');
 });

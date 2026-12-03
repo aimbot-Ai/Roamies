@@ -1,14 +1,22 @@
 // A hostile stand-in for the evidence Neuron (test fixture, not a test file): started by the Neuron Core in place of
-// neuron-worker.mjs, it tries everything a compromised Neuron might, over the real IPC broker channel. The test reads
+// neuron-worker.mjs, it tries everything a compromised Neuron might, over the real broker channel (its stdin/stdout). The test reads
 // the Core's audit log to see that each attempt was denied. Every request waits for its answer before the next.
 let next = 0;
 const waiting = new Map();
-process.on('message', (m) => {
-  if (m?.type === 'start') { probe(m).then(() => process.exit(0), () => process.exit(1)); return; }
-  waiting.get(m?.rid)?.(m);
-  waiting.delete(m?.rid);
+let buffered = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buffered += chunk;
+  let i;
+  while ((i = buffered.indexOf('\n')) !== -1) {
+    const m = JSON.parse(buffered.slice(0, i));
+    buffered = buffered.slice(i + 1);
+    if (m?.type === 'start') { probe(m).then(() => process.exit(0), () => process.exit(1)); continue; }
+    waiting.get(m?.rid)?.(m);
+    waiting.delete(m?.rid);
+  }
 });
-const send = (request) => new Promise((resolve) => { const rid = ++next; waiting.set(rid, resolve); process.send({ rid, ...request }); });
+const send = (request) => new Promise((resolve) => { const rid = ++next; waiting.set(rid, resolve); process.stdout.write(`${JSON.stringify({ rid, ...request })}\n`); });
 
 async function probe({ credential, neuronId, assignmentId, files, candidates }) {
   const me = { credential, neuronId, assignmentId };

@@ -10,7 +10,8 @@
     "externalBin": [
       "binaries/roamies-voice",
       "binaries/roamies-hands",
-      "binaries/roamies-node"
+      "binaries/roamies-node",
+      "binaries/griffin-neuron-sandbox"
     ]
   }
 }

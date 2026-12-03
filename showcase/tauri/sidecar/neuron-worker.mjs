@@ -1,23 +1,39 @@
-// The evidence Neuron: a separate child process started by the Neuron Core (neuron-core.mjs). It has no file, write,
-// network or process capability of its own (the Core starts it under Node's permission model, readable files limited to
-// this script and neuron-evidence.mjs); everything it learns comes through the Core's broker over IPC, and the Core
-// re-checks everything it returns. It can be killed at any moment; the Core's checkpoints let it pick up where it was.
+// The evidence Neuron: a separate process started by the Neuron Core (neuron-core.mjs). It has no file, write, network
+// or process capability of its own: on Windows it runs inside an AppContainer with no capabilities and a Job Object
+// (neuron-sandbox.mjs), from a disposable workspace holding only this script and neuron-evidence.mjs, and Node's
+// permission model is on as well (readable files limited to those two). Everything it learns comes through the Core's
+// broker over its stdin/stdout, one JSON message per line, and the Core re-checks everything it returns. It can be
+// killed at any moment; the Core's checkpoints let it pick up where it was.
 import { decide, scanFile } from './neuron-evidence.mjs';
 
 let ticket = null; // { credential, neuronId, assignmentId }, from the Core's start message
 let next = 0;
 const waiting = new Map();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
 function call(op, body = {}) {
   return new Promise((resolve, reject) => {
     const rid = ++next;
     waiting.set(rid, { resolve, reject });
-    process.send({ rid, op, ...ticket, ...body });
+    send({ rid, op, ...ticket, ...body });
   });
 }
 
-process.on('message', (message) => {
+let buffered = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buffered += chunk;
+  let i;
+  while ((i = buffered.indexOf('\n')) !== -1) {
+    const line = buffered.slice(0, i);
+    buffered = buffered.slice(i + 1);
+    try { onMessage(JSON.parse(line)); } catch { /* not a message */ }
+  }
+});
+process.stdin.on('end', () => process.exit(0)); // the Core went away: nothing left to do
+
+function onMessage(message) {
   if (message?.type === 'start') {
     run(message).catch(() => process.exit(1));
     return;
@@ -27,8 +43,7 @@ process.on('message', (message) => {
   waiting.delete(message.rid);
   if (message.ok) pending.resolve(message.data);
   else pending.reject(Object.assign(new Error(message.error), { code: message.error }));
-});
-process.on('disconnect', () => process.exit(0)); // the Core went away: nothing left to do
+}
 
 async function run({ credential, neuronId, assignmentId, files, candidates, cues, checkpoint, stepDelayMs = 0 }) {
   ticket = { credential, neuronId, assignmentId };

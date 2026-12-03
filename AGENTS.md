@@ -9,6 +9,11 @@ commands and JSON, over Win32, UI Automation and Windows OCR). Only hands-win's 
 `cargo test` there runs its checks anywhere; `roamies-hands --smoke` drives Notepad on a real Windows desktop (CI).
 From a Mac, `cargo xwin check --target x86_64-pc-windows-msvc` type-checks the Windows code with the real SDK.
 
+Neuron workers (`sidecar/neuron-core.mjs`) run inside an OS sandbox on Windows: `src-tauri/neuron-sandbox-win`
+(`griffin-neuron-sandbox.exe`, also built by `build.sh`) starts each run in a fresh AppContainer with no capabilities
+inside a Job Object, with a disposable workspace; `sidecar/neuron-sandbox.mjs` is the host side. On Windows the Core
+refuses to run a Neuron without it, and `test/neuron-sandbox.test.mjs` needs it built (CI builds it before `npm test`).
+
 Linux (beta) uses the same voice helper (`voice-win` builds for Linux too: ALSA mic, talk keys over X11, and a
 `toggle` command for `roamies --talk` on Wayland). Its hands helper, `src-tauri/hands-linux/roamies-hands`, is a
 Python script for Hyprland only (Hyprland, AT-SPI, ydotool; its README lists what it needs): the sidecar offers its
