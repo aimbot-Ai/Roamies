@@ -2,12 +2,20 @@
 # Syncs the shared web files into dist/, then bundles with the Tauri CLI.
 # ./build.sh        release bundle (Roamies.app on macOS, the installer on Windows, .AppImage/.deb/.rpm on Linux)
 # ./build.sh dev    debug binary only, faster
+# ./build.sh exe    optimised Griffin.exe only (no installer, no Tauri CLI needed)
 set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf dist && mkdir -p dist
 cp ../desktop.html dist/
 cp -R ../roamies ../onboarding ../panel ../griffin dist/
 cp sidecar/regions.mjs dist/griffin/
+# The 3D brain's data (19 MB point cloud and what's derived from it): kept out of git, checked, then embedded with the
+# pages. fetch-brain-assets.sh says where it comes from. Required for `exe` and release builds; a `dev` build (CI) without
+# the source still builds, and its window says the neural map couldn't load.
+brain=0; ./fetch-brain-assets.sh || brain=$?
+if [ "$brain" = 0 ]; then mkdir -p dist/griffin/brain-data && cp brain-assets/* dist/griffin/brain-data/
+elif [ "$brain" = 3 ] && [ "${1:-}" = dev ]; then echo "build: no brain data; this dev build's window can't show the brain" >&2
+else exit "$brain"; fi
 ../tauri/sidecar/bundle.sh
 # Ship a Node.js runtime with the app, for the target being built (--target <triple>, else this machine).
 TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done
@@ -66,4 +74,8 @@ case "$TRIPLE" in
     fi ;;
 esac
 # ./build.sh release --target <triple> builds for one target (used by the release workflow).
-if [ "$MODE" = "dev" ]; then cargo build; else cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"; fi
+# ./build.sh exe: the optimised app binary only (src-tauri/target/release/Griffin.exe with its helpers and sidecar
+# beside it), without the Tauri CLI or an installer. It's what the Desktop shortcut starts (docs/griffin-windows-app.md).
+if [ "$MODE" = "dev" ]; then cargo build
+elif [ "$MODE" = "exe" ]; then cargo build --release --locked
+else cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"; fi

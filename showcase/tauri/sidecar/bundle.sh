@@ -44,6 +44,9 @@ function copy(name, from) {
 }
 for (const name of process.argv.slice(2)) copy(name, process.cwd());
 EOF
+# Neuron workers run as their own scripts (neuron-core.mjs finds them beside itself, by import.meta.url, which in the
+# bundle is this folder), copied into each run's sandbox workspace: they ship as files, never inside the bundle.
+cp neuron-worker.mjs neuron-reason-worker.mjs neuron-reasoning.mjs neuron-evidence.mjs dist/
 # The recorded beats (beats/make.mjs): the audio and its index, not the script.
 mkdir -p dist/beats && cp beats/index.json beats/*.pcm dist/beats/
 echo '{"type":"module"}' > dist/package.json

@@ -21,3 +21,8 @@ node_modules/
 *.tmp
 .vscode/
 .idea/
+
+# The 3D brain data (fetch-brain-assets.sh copies it here; never committed)
+showcase/tauri/brain-assets/
+# Icon outputs (tools/make-griffin-icon.py)
+tools/icon-out/

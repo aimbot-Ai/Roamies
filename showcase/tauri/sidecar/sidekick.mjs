@@ -59,6 +59,7 @@ import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoi
 import { createChatMemory } from './chat-memory.mjs';
 import { applyCoreCorrection, coreResponseFilter, coreRules, formatCoreFact, prepareCoreTurn } from './griffin-core.mjs';
 import { createAttachments } from './attachments.mjs';
+import { createTaskBridge } from './griffin-task-bridge.mjs';
 import { createTurnSubmissions } from './turn-submissions.mjs';
 import { createAppEvents, publishCoreEvent } from './app-events.mjs';
 import { coreActivity, toolActivity } from './cognitive-activity.mjs';
@@ -110,6 +111,8 @@ onSessionChange((id) => chatMemory.update(id).catch(() => {
 const appEvents = createAppEvents((source, msg) => send({ type: 'app_message', source, msg }), {
   state: () => ({ settings: sharedSettings.snapshot(), approvals: approvals.snapshot(), listening: micListening, privacy: privacyState() }),
 });
+// The Griffin window's two-file reasoning tasks (Milestone 5): the real Neuron Core, Speaker and sandboxed worker.
+const taskBridge = createTaskBridge({ send: appEvents.send });
 // Allow prompts: each is answered once, from whichever window gets there first. A question nobody answers counts as a
 // no after ten minutes, a background agent's after a day.
 const AGENT_ASK_TTL = 24 * 3600_000;
@@ -3334,6 +3337,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (!['voice_meter', 'playback_meter', 'app_subscribe'].includes(m.type)) {
     emitActivity({ regionId: 'spinal_cord', capability: 'routing', phase: 'progress' });
   }
+  if (taskBridge.handle(m)) return;
   if (m.type === 'app_subscribe') appEvents.subscribe(m.source, m);
   else if (m.type === 'settings_set' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80 && Number.isSafeInteger(m.expectedRevision)) {
     const { source, requestId, key, value, expectedRevision } = m;
