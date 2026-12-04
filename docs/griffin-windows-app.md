@@ -22,11 +22,29 @@ Milestone 5's 3D brain workspace, with its floating chat wired to the real Miles
   from the Neuron sandbox workspaces (`%TEMP%\griffin-neuron-sandbox`), so worker wipes and the emergency stop never
   touch them. The desktop chat never resumes a Home chat.
 - **Search** (sidebar, or the search icon / Ctrl+K) scans Home chat titles and message text locally: no model, no network.
-- The shortcut icons, the computer pill, + and the mic are visual only in this build ("Coming soon"). Speaker,
-  Workforce and Projects are shown disabled.
+- The look follows the Griffin Desktop Framer draft (`docs/design/framer-port/`): user bubbles `#05acec`, Griffin
+  bubbles `#032236`, the Thinking Orb with "Thinking…" only while a real reply is pending (no timer), and Copy /
+  thumbs-down / Share / Read aloud / … (emoji) under each finished reply. Thumbs-down and reactions stay in the window
+  (never saved or sent); Read aloud uses only a voice installed on this computer. Only the transcript scrolls; it
+  follows new messages when you're at the bottom and offers "Latest message" otherwise.
+- The menu (one 292px `#151515` drawer over a blurred, dimmed Home) has Search, Home, Workforce, Projects, Connections,
+  More, Pinned, Chats and a footer with New, Virtual Monitor, Settings (opens Griffin's settings) and the account.
+  Projects, Connections, More, the composer's + and mic, and most shortcuts are "Coming soon"; the Neuron shortcut
+  opens Workforce.
+- **Workforce** (`home/workforce.js`) is one Workplace: the pinned Speaker first, then Neuron 1–4 and Browser Neuron
+  1–2 (animated loops in `assets/neurons/`), Group Chat / Personal / Output, and Activity / Terminal / Library. Real
+  task steps come from the Workforce task bridge (`griffin_task_state` / `griffin_task_event`, the same one the brain
+  workspace uses; the evidence Neuron is shown as Neuron 1), and Stop is the Core's emergency stop. With no task, Group
+  Chat shows the draft's sample conversation labelled "Sample conversation". The Speaker command box, risk profile,
+  rules, Terminal and Share are labelled Preview; Neurons can't be chatted with.
+- **Virtual Monitor** (`home/monitor.js`) opens from the Home pill, the menu, the Workplace footer and the inspector's
+  computer row. No live computer session exists yet, so the desktops (`assets/monitor/`, cropped from the draft art)
+  are labelled Preview and Take control only shows "Control mode · Preview". Full screen hides both sidebars, X and −
+  minimize (X never closes), Escape returns to normal.
 - The brain is `brain/brain.js` unchanged (all points), with Home's opening camera pulled back so the whole brain fits
-  between the wordmark and the greeting (`home/home-brain.js`); orbit and zoom work as before. With a chat open it
-  dims behind the messages. `window.__homeBrain` reports its load state.
+  between the wordmark and the greeting (`home/home-brain.js`); orbit and zoom work as before. With a chat, Workforce
+  or the Monitor open it is hidden (still loaded, camera untouched), so messages sit on clean black.
+  `window.__homeBrain` reports its load state.
 
 ## Build Griffin.exe
 

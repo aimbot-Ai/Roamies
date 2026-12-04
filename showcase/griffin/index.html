@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>G.R.I.F.F.I.N.</title>
   <link rel="stylesheet" href="home/home.css" />
+  <link rel="stylesheet" href="home/workforce.css" />
+  <link rel="stylesheet" href="home/monitor.css" />
   <script type="importmap">
     { "imports": {
         "three": "./vendor/three/build/three.module.js",
@@ -12,8 +14,11 @@
     } }
   </script>
 </head>
-<body class="home-view">
-  <!-- The live 3D brain (brain/brain.js, all points) behind the Home screen. -->
+<!-- Visual layer ported from the Griffin Desktop Framer draft (docs/design/framer-port). Every service behind it is the
+     one N6 already used: the sidecar's Home chats, the Core's local model path, the Workforce task bridge and its
+     emergency stop. Anything without a real service behind it is labelled Preview or Coming soon. -->
+<body class="home-view view-home">
+  <!-- The live 3D brain (brain/brain.js, all points), centred between the wordmark and the greeting on Home. -->
   <div id="brainStage" data-testid="brain-stage">
     <canvas id="brain" data-testid="brain-canvas" aria-label="Interactive 3D brain"></canvas>
     <div id="labels" aria-hidden="true"></div>
@@ -22,31 +27,37 @@
 
   <div id="main">
     <header id="topbar">
-      <button id="sidebarToggle" data-testid="sidebar-toggle" class="icon-btn boxed" type="button" aria-label="Open sidebar" aria-expanded="false" aria-controls="sidebar">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 8h10M7 12h10M7 16h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+      <button id="sidebarToggle" data-testid="sidebar-toggle" class="glass glass-menu" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 8h10M7 12h10M7 16h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
       </button>
-      <button id="searchButton" data-testid="search-button" class="icon-btn" type="button" aria-label="Search chats">
-        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="2" fill="none"/><path d="M15.5 15.5l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <button id="searchButton" data-testid="search-button" class="glass glass-search" type="button" aria-label="Search chats">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.9" fill="none"/><path d="M15.5 15.5l5 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
       </button>
       <h1 id="wordmark">G.R.I.F.F.I.N</h1>
-      <div id="computerPill" class="pill" data-testid="computer-pill" aria-disabled="true" title="Coming soon">
-        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="1.8" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M8 19.5h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5.5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor"/></svg>
+      <div id="computerPill" class="glass glass-pill" data-testid="computer-pill">
+        <button id="monitorOpen" data-testid="monitor-open-home" type="button" aria-label="Open Virtual Monitor" title="Virtual Monitor">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="1.8" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span class="status-dot" aria-hidden="true"></span>
+        </button>
+        <button id="moreButton" type="button" aria-disabled="true" title="More · Coming soon" aria-label="More (coming soon)">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor"/></svg>
+        </button>
       </div>
     </header>
 
-    <!-- An open conversation -->
+    <!-- An open conversation: a clean black transcript, the only part of Home that scrolls. -->
     <section id="conversation" data-testid="conversation" hidden>
-      <div id="chatHeader">
-        <h2 id="chatTitle" data-testid="chat-title"></h2>
-        <button id="pinToggle" data-testid="pin-toggle" class="text-btn" type="button" aria-pressed="false">Pin</button>
-      </div>
+      <h2 id="chatTitle" class="sr-only" data-testid="chat-title"></h2>
       <ol id="messageList" data-testid="message-list" aria-live="polite"></ol>
+      <button id="jumpLatest" data-testid="jump-latest" type="button" hidden>
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Latest message
+      </button>
     </section>
 
     <section id="hero">
       <p id="greeting" data-testid="greeting">How Can I Help You?</p>
-      <div id="shortcuts" data-testid="shortcuts" role="group" aria-label="Shortcuts (coming soon)"></div>
+      <div id="shortcuts" data-testid="shortcuts" role="group" aria-label="Shortcuts"></div>
     </section>
 
     <div id="chatError" data-testid="chat-error" role="alert" hidden>
@@ -54,52 +65,62 @@
       <button id="retryButton" data-testid="retry-button" class="text-btn" type="button">Retry</button>
     </div>
 
-    <form id="composer" data-testid="composer" autocomplete="off">
-      <button type="button" class="icon-btn" id="plusButton" aria-disabled="true" title="Coming soon" aria-label="Attach (coming soon)">
-        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <form id="composer" class="glass" data-testid="composer" autocomplete="off">
+      <button type="button" class="icon-btn" id="plusButton" aria-disabled="true" title="Attach · Coming soon" aria-label="Attach (coming soon)">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
       </button>
       <textarea id="composerInput" data-testid="composer-input" rows="1" placeholder="Message Griffin" aria-label="Message Griffin" maxlength="8000"></textarea>
-      <button type="button" class="icon-btn" id="micButton" aria-disabled="true" title="Coming soon" aria-label="Voice (coming soon)">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="9" y="3" width="6" height="11.5" rx="3" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+      <button type="button" class="icon-btn" id="micButton" aria-disabled="true" title="Dictation · Coming soon" aria-label="Dictation (coming soon)">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="9" y="3" width="6" height="11.5" rx="3" stroke="currentColor" stroke-width="1.7" fill="none"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>
       </button>
-      <button type="button" class="icon-btn" id="stopButton" data-testid="stop-button" aria-label="Stop the reply" title="Stop" hidden>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
+      <button type="button" class="icon-btn stop" id="stopButton" data-testid="stop-button" aria-label="Stop the reply" title="Stop" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
       </button>
       <button type="submit" class="icon-btn send" id="sendButton" data-testid="send-button" aria-label="Send" hidden>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
     </form>
   </div>
 
-  <div id="scrim" data-testid="sidebar-scrim" hidden></div>
-  <aside id="sidebar" data-testid="sidebar" aria-label="Griffin sidebar" aria-hidden="true">
+  <!-- Workforce: one Workplace shell (home/workforce.js). -->
+  <section id="workforce" data-testid="workforce" aria-label="Workforce" hidden></section>
+
+  <!-- Virtual Monitor (home/monitor.js): opened by the Home pill, the Workplace footer and the inspector computer row. -->
+  <section id="monitor" data-testid="virtual-monitor" aria-label="Virtual Monitor" hidden></section>
+
+  <div id="scrim" data-testid="sidebar-scrim"></div>
+  <aside id="sidebar" data-testid="sidebar" aria-label="Griffin menu" aria-hidden="true">
     <div id="sidebarSearchRow">
       <label class="search-box">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M15.5 15.5l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M15.5 15.5l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <input id="searchInput" data-testid="search-input" type="search" placeholder="Search" aria-label="Search chats" autocomplete="off" spellcheck="false" />
       </label>
-      <button id="sidebarClose" data-testid="sidebar-close" class="icon-btn" type="button" aria-label="Close sidebar">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <button id="sidebarClose" data-testid="sidebar-close" class="icon-btn" type="button" aria-label="Collapse menu" title="Collapse">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 6l-6 6 6 6M19 6l-6 6 6 6" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
     </div>
     <div id="searchResults" data-testid="search-results" hidden></div>
     <div id="sidebarBody">
       <nav id="nav" aria-label="Griffin">
-        <button class="nav-item active" id="navHome" data-testid="nav-home" type="button">
-          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 11l8-7 8 7v9a1 1 0 01-1 1h-4.5v-6h-5v6H5a1 1 0 01-1-1z" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round"/></svg>
+        <button class="nav-item" id="navHome" data-testid="nav-home" type="button">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 10.5l8-6.5 8 6.5V20H14.5v-5.5h-5V20H4z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></svg>
           <span>Home</span>
         </button>
-        <button class="nav-item" type="button" data-testid="nav-speaker" aria-disabled="true" title="Coming soon">
-          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M5.3 18.7l2.8-2.8M15.9 8.1l2.8-2.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <span>Speaker</span>
-        </button>
-        <button class="nav-item" type="button" data-testid="nav-workforce" aria-disabled="true" title="Coming soon">
-          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="7" cy="7" r="3.3" stroke="currentColor" stroke-width="1.6" fill="none"/><circle cx="17" cy="7" r="3.3" stroke="currentColor" stroke-width="1.6" fill="none"/><circle cx="7" cy="17" r="3.3" stroke="currentColor" stroke-width="1.6" fill="none"/><circle cx="17" cy="17" r="3.3" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+        <button class="nav-item" id="navWorkforce" data-testid="nav-workforce" type="button">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="7" cy="7" r="3.2" stroke="currentColor" stroke-width="1.6" fill="none"/><circle cx="17" cy="7" r="3.2" stroke="currentColor" stroke-width="1.6" fill="none"/><circle cx="7" cy="17" r="3.2" stroke="currentColor" stroke-width="1.6" fill="none"/><circle cx="17" cy="17" r="3.2" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
           <span>Workforce</span>
         </button>
-        <button class="nav-item" type="button" data-testid="nav-projects" aria-disabled="true" title="Coming soon">
+        <button class="nav-item" type="button" data-testid="nav-projects" aria-disabled="true" title="Projects · Coming soon">
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M3.5 6.5a1 1 0 011-1h5l2 2.2h8a1 1 0 011 1V18a1 1 0 01-1 1h-15a1 1 0 01-1-1z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></svg>
           <span>Projects</span>
+        </button>
+        <button class="nav-item" type="button" data-testid="nav-connections" aria-disabled="true" title="Connections · Coming soon">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9 3.5h3.2v2.2a1.8 1.8 0 103.6 0V3.5H19a1.5 1.5 0 011.5 1.5v4.2h-2.2a1.8 1.8 0 100 3.6h2.2V19a1.5 1.5 0 01-1.5 1.5h-4v-2.2a1.8 1.8 0 10-3.6 0v2.2H5A1.5 1.5 0 013.5 19v-4.2h2.2a1.8 1.8 0 100-3.6H3.5V5A1.5 1.5 0 015 3.5z" fill="currentColor"/></svg>
+          <span>Connections</span>
+        </button>
+        <button class="nav-item" type="button" data-testid="nav-more" aria-disabled="true" title="More · Coming soon">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/></svg>
+          <span>More</span>
         </button>
       </nav>
       <section class="side-section">
@@ -113,11 +134,18 @@
       </section>
     </div>
     <div id="sidebarFoot">
-      <button id="newChatButton" data-testid="new-chat" type="button">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M13.5 4.5H6a1.5 1.5 0 00-1.5 1.5v12A1.5 1.5 0 006 19.5h12a1.5 1.5 0 001.5-1.5v-7.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><path d="M17.8 3.7a1.6 1.6 0 012.3 2.3l-7.4 7.4-3.1.8.8-3.1z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>
-        <span>New</span>
-      </button>
-      <span class="foot-spacer"></span>
+      <div class="foot-cluster">
+        <button id="newChatButton" data-testid="new-chat" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M13.5 4.5H6a1.5 1.5 0 00-1.5 1.5v12A1.5 1.5 0 006 19.5h12a1.5 1.5 0 001.5-1.5v-7.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><path d="M17.8 3.7a1.6 1.6 0 012.3 2.3l-7.4 7.4-3.1.8.8-3.1z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>
+          <span>New</span>
+        </button>
+        <button id="sidebarMonitor" class="foot-icon" data-testid="monitor-open-sidebar" type="button" aria-label="Open Virtual Monitor" title="Virtual Monitor">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="1.8" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <button id="sidebarSettings" class="foot-icon" data-testid="open-settings" type="button" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M19.4 13.5a7.6 7.6 0 000-3l2-1.5-2-3.4-2.3.9a7.5 7.5 0 00-2.6-1.5L14 2.5h-4l-.5 2.5a7.5 7.5 0 00-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.6 7.6 0 000 3l-2 1.5 2 3.4 2.3-.9a7.5 7.5 0 002.6 1.5l.5 2.5h4l.5-2.5a7.5 7.5 0 002.6-1.5l2.3.9 2-3.4z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
       <div class="avatar" data-testid="avatar" aria-label="Owner">M</div>
     </div>
   </aside>

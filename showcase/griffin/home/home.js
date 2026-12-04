@@ -1,6 +1,10 @@
 // Griffin's Home screen: New, Chats, Pinned and Search over the chats the sidecar saves (griffin-home.mjs). Every chat,
-// reply and error shown here comes from the sidecar; nothing is made up in the page. The shortcut icons, the computer
-// pill, + and the mic are visual only in this build (marked "Coming soon").
+// reply and error shown here comes from the sidecar; nothing is made up in the page: the Thinking Orb shows only while a
+// real reply is pending (no timer), and a failed or stopped reply leaves the user's message and invents nothing.
+// Visual layer from the Griffin Desktop Framer draft (docs/design/framer-port). Workforce (home/workforce.js) and the
+// Virtual Monitor (home/monitor.js) open inside this window. + and the mic are visual only ("Coming soon").
+import { mountWorkforce } from './workforce.js';
+import { mountMonitor } from './monitor.js';
 const $ = (s) => document.querySelector(s);
 const app = window.griffinApp;
 const body = document.body;
@@ -22,15 +26,25 @@ const ERRORS = {
 };
 const say = (code) => ERRORS[code] ?? 'Something went wrong.';
 
+// [label, svg, action]: an action makes the shortcut live; the rest stay visible and marked "Coming soon".
 const SHORTCUTS = [
   ['Images', '<rect x="3" y="4.5" width="18" height="15" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="15.5" cy="9" r="1.8" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M3.5 17l5.5-5.5 4.5 4.5 2.5-2.5 4.5 4.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/>'],
   ['Music', '<path d="M9 18V6l10-2v12" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><ellipse cx="6.8" cy="18" rx="2.4" ry="1.9" fill="currentColor"/><ellipse cx="16.8" cy="16" rx="2.4" ry="1.9" fill="currentColor"/>'],
-  ['Video', '<rect x="3" y="9" width="18" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M3 9l1.2-4.2 16.3 2.2L21 9M7.5 5.4l1.6 3.4M12.4 6l1.6 3.2M17 6.6l1.4 2.4" stroke="currentColor" stroke-width="1.3" fill="none"/>'],
-  ['Speaker', '<circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5M5.3 5.3l3.5 3.5M15.2 15.2l3.5 3.5M5.3 18.7l3.5-3.5M15.2 8.8l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>'],
-  ['Voice', '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'],
-  ['Network', '<circle cx="12" cy="12" r="7.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M4.5 12h15M12 4.5c2.6 2.4 2.6 12.6 0 15M12 4.5c-2.6 2.4-2.6 12.6 0 15M6 7.5h12M6 16.5h12" stroke="currentColor" stroke-width="1.2" fill="none"/>'],
-  ['Apps', '<circle cx="7.5" cy="7.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="16.5" cy="7.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="7.5" cy="16.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="16.5" cy="16.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/>'],
+  ['Movies', '<rect x="3" y="9" width="18" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M3 9l1.2-4.2 16.3 2.2L21 9M7.5 5.4l1.6 3.4M12.4 6l1.6 3.2M17 6.6l1.4 2.4" stroke="currentColor" stroke-width="1.3" fill="none"/>'],
+  ['Workforce', '<circle cx="12" cy="12" r="3.4" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="10.8" cy="12" r=".7" fill="currentColor"/><circle cx="13.2" cy="12" r=".7" fill="currentColor"/><path d="M12 2.5v5.6M12 15.9v5.6M2.5 12h6.1M15.4 12h6.1M5.2 5.2l4.4 4.4M14.4 14.4l4.4 4.4M5.2 18.8l4.4-4.4M14.4 9.6l4.4-4.4M10.4 3.6L12 5l1.6-1.4M10.4 20.4L12 19l1.6 1.4M3.6 10.4L5 12l-1.4 1.6M20.4 10.4L19 12l1.4 1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/>', () => showWorkforce()],
+  ['Live Voice', '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'],
+  ['Browser Research', '<circle cx="12" cy="12" r="7.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M4.5 12h15M12 4.5c2.6 2.4 2.6 12.6 0 15M12 4.5c-2.6 2.4-2.6 12.6 0 15M6 7.5h12M6 16.5h12" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="12.5" cy="3.6" r="1.4" fill="#2fb4ff"/>'],
+  ['Tools', '<circle cx="7.5" cy="7.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="16.5" cy="7.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="7.5" cy="16.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="16.5" cy="16.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/>'],
 ];
+const EMOJI = ['👍', '❤️', '😂', '😮', '🙌', '🔥'];
+const ACTION_ICONS = {
+  copy: '<rect x="8" y="8" width="11.5" height="11.5" rx="2" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M15.5 8V6a1.5 1.5 0 00-1.5-1.5H6A1.5 1.5 0 004.5 6v8A1.5 1.5 0 006 15.5h2" stroke="currentColor" stroke-width="1.6" fill="none"/>',
+  down: '<path d="M16.5 4.5h3v9h-3zM16.5 13.5l-4 6.5a1.8 1.8 0 01-3.2-1.5l1-4H5.6a1.8 1.8 0 01-1.8-2.1l1.1-6.5a1.8 1.8 0 011.8-1.4h9.8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/>',
+  share: '<path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M5 12.5v6a1.5 1.5 0 001.5 1.5h11a1.5 1.5 0 001.5-1.5v-6" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+  read: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/><path d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+  more: '<circle cx="5.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+};
 const PIN_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>';
 
 // ---------- state ----------
@@ -42,7 +56,12 @@ const state = {
   chats: [],
   pinned: [],
   showAllPinned: false,
+  view: 'home', // 'home' | 'workforce'
+  picker: null, // the reply whose emoji picker is open
 };
+// Per-reply UI marks (reactions, thumbs-down), kept for this window only; never saved and never sent anywhere.
+const marks = new Map();
+const markOf = (key) => { if (!marks.has(key)) marks.set(key, { reactions: new Set(), down: false }); return marks.get(key); };
 window.__griffinHome = { get state() { return structuredClone(state); } };
 
 function request(type, data = {}) {
@@ -64,47 +83,131 @@ function el(tag, attrs = {}, text) {
 
 function renderShortcuts() {
   const row = $('#shortcuts');
-  for (const [label, path] of SHORTCUTS) {
-    const b = el('button', { type: 'button', class: 'shortcut', 'aria-disabled': 'true', title: `${label} · Coming soon`, 'aria-label': `${label} (coming soon)`, 'data-testid': 'shortcut' });
+  for (const [label, path, action] of SHORTCUTS) {
+    const b = el('button', action
+      ? { type: 'button', class: 'shortcut live', title: label, 'aria-label': label, 'data-testid': 'shortcut' }
+      : { type: 'button', class: 'shortcut', 'aria-disabled': 'true', title: `${label} · Coming soon`, 'aria-label': `${label} (coming soon)`, 'data-testid': 'shortcut' });
     b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+    if (action) b.addEventListener('click', action);
     row.appendChild(b);
   }
 }
 
-function renderMessages() {
+function toast(text) {
+  let t = document.getElementById('toast');
+  if (!t) { t = el('div', { id: 'toast', role: 'status' }); document.body.appendChild(t); }
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, 1800);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  const ta = el('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand('copy'); ta.remove(); return ok;
+}
+
+// Read aloud with a voice installed on this computer only (localService), never an online voice.
+function readAloud(text, button) {
+  const synth = window.speechSynthesis;
+  if (!synth) { toast('Read aloud isn’t available here.'); return; }
+  if (synth.speaking) { synth.cancel(); button.setAttribute('aria-pressed', 'false'); return; }
+  const voice = synth.getVoices().find((v) => v.localService && v.lang?.startsWith('en')) ?? synth.getVoices().find((v) => v.localService);
+  if (!voice) { toast('No voice is installed on this computer.'); return; }
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice;
+  u.onend = u.onerror = () => button.setAttribute('aria-pressed', 'false');
+  button.setAttribute('aria-pressed', 'true');
+  synth.speak(u);
+}
+
+function actionButton(name, label, onClick, extra = {}) {
+  const b = el('button', { type: 'button', 'aria-label': label, title: label, 'data-action': name, ...extra, html: `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">${ACTION_ICONS[name]}</svg>` });
+  b.addEventListener('click', (e) => onClick(b, e));
+  return b;
+}
+
+function replyActions(m, key) {
+  const mark = markOf(key);
+  const bar = el('div', { class: 'reply-actions', 'data-testid': 'reply-actions' });
+  const flash = (b) => { b.classList.add('done'); b.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">${ACTION_ICONS.check}</svg>`; };
+  bar.append(
+    actionButton('copy', 'Copy', async (b) => { if (await copyText(m.text)) flash(b); }),
+    actionButton('down', 'Not helpful', (b) => { mark.down = !mark.down; b.setAttribute('aria-pressed', String(mark.down)); }, { 'aria-pressed': String(mark.down) }),
+    actionButton('share', 'Share', async (b) => {
+      if (navigator.share) { try { await navigator.share({ text: m.text }); return; } catch (err) { if (err?.name === 'AbortError') return; } }
+      if (await copyText(m.text)) { flash(b); toast('Copied, ready to share'); }
+    }),
+    actionButton('read', 'Read aloud', (b) => readAloud(m.text, b), { 'aria-pressed': 'false' }),
+    actionButton('more', 'React', () => { state.picker = state.picker === key ? null : key; renderMessages(); }, { 'aria-expanded': String(state.picker === key) }),
+  );
+  if (state.picker === key) {
+    const picker = el('div', { class: 'emoji-picker', role: 'menu', 'aria-label': 'Reactions', 'data-testid': 'emoji-picker' });
+    for (const e of EMOJI) {
+      const b = el('button', { type: 'button', role: 'menuitemcheckbox', 'aria-checked': String(mark.reactions.has(e)), 'aria-pressed': String(mark.reactions.has(e)), 'aria-label': `React ${e}` }, e);
+      b.addEventListener('click', () => { if (mark.reactions.has(e)) mark.reactions.delete(e); else mark.reactions.add(e); state.picker = null; renderMessages(); });
+      picker.appendChild(b);
+    }
+    bar.appendChild(picker);
+  }
+  return bar;
+}
+
+const atBottom = (list) => list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+function updateJump() {
   const list = $('#messageList');
+  $('#jumpLatest').hidden = !state.chat || atBottom(list);
+}
+
+// Rebuilds the transcript. It follows new messages only when the reader is already at the bottom (or forceBottom).
+function renderMessages({ forceBottom = false } = {}) {
+  const list = $('#messageList');
+  const follow = forceBottom || atBottom(list);
+  const keep = list.scrollTop;
   list.textContent = '';
   for (const m of state.chat?.messages ?? []) {
-    const li = el('li', { class: `msg ${m.role === 'assistant' ? 'assistant' : 'user'}`, 'data-testid': m.role === 'assistant' ? 'message-assistant' : 'message-user', 'data-role': m.role });
-    if (m.role === 'assistant') li.appendChild(el('span', { class: 'who' }, 'Griffin'));
-    li.appendChild(document.createTextNode(m.text));
+    const assistant = m.role === 'assistant';
+    const li = el('li', { class: `msg ${assistant ? 'assistant' : 'user'}`, 'data-testid': assistant ? 'message-assistant' : 'message-user', 'data-role': m.role });
+    li.appendChild(el('div', { class: 'bubble' }, m.text));
+    if (assistant) {
+      const key = `${state.chatId}|${m.at}`;
+      const r = marks.get(key)?.reactions;
+      if (r?.size) { const box = el('div', { class: 'reactions', 'aria-label': 'Reactions' }); for (const e of r) box.appendChild(el('span', {}, e)); li.appendChild(box); }
+      li.appendChild(replyActions(m, key));
+    }
     list.appendChild(li);
   }
   if (state.pending) {
-    const li = el('li', { class: 'msg assistant thinking', 'data-testid': 'message-thinking' });
-    li.appendChild(el('span', { class: 'who' }, 'Griffin'));
-    li.appendChild(document.createTextNode('Thinking…'));
+    const li = el('li', { class: 'msg assistant', 'data-testid': 'message-thinking' });
+    const pill = el('div', { class: 'thinking-pill', role: 'status' });
+    pill.append(el('span', { class: 'orb', 'aria-hidden': 'true' }), el('span', {}, 'Thinking…'));
+    li.appendChild(pill);
     list.appendChild(li);
   }
-  list.scrollTop = list.scrollHeight;
+  list.scrollTop = follow ? list.scrollHeight : keep;
+  updateJump();
 }
 
-function render() {
-  const open = !!state.chat;
+function render(opts) {
+  const open = !!state.chat && state.view === 'home';
   body.classList.toggle('chat-view', open);
-  body.classList.toggle('home-view', !open);
+  body.classList.toggle('home-view', !open && state.view === 'home');
+  body.classList.toggle('view-home', state.view === 'home');
+  body.classList.toggle('view-workforce', state.view === 'workforce');
+  $('#navHome').classList.toggle('active', state.view === 'home');
+  $('#navWorkforce').classList.toggle('active', state.view === 'workforce');
+  // The error bar changes the transcript's height, so it is placed before the transcript decides where to scroll.
+  const err = $('#chatError');
+  err.hidden = !state.error || state.view !== 'home';
+  const list = $('#messageList');
+  const wasBottom = atBottom(list);
+  body.classList.toggle('has-error', !!state.error);
   $('#conversation').hidden = !open;
   if (open) {
     $('#chatTitle').textContent = state.chat.title;
-    const pin = $('#pinToggle');
-    pin.setAttribute('aria-pressed', String(state.chat.pinned));
-    pin.textContent = state.chat.pinned ? 'Unpin' : 'Pin';
-    pin.dataset.chatId = state.chat.id;
-    renderMessages();
+    renderMessages({ forceBottom: wasBottom, ...opts });
   }
-  const err = $('#chatError');
-  err.hidden = !state.error;
-  body.classList.toggle('has-error', !!state.error);
   if (state.error) {
     $('#chatErrorText').textContent = say(state.error);
     err.dataset.errorCode = state.error;
@@ -112,6 +215,7 @@ function render() {
     $('#retryButton').hidden = !(state.chat?.awaitingReply || state.chat?.messages.at(-1)?.role === 'user');
   }
   $('#stopButton').hidden = !state.pending;
+  $('#micButton').hidden = state.pending || !!$('#composerInput').value.trim();
   updateSend();
   renderLists();
 }
@@ -130,6 +234,7 @@ function chatItem(c, where) {
 }
 
 function renderLists() {
+  monitor?.refresh();
   const pinned = $('#pinnedList'), chats = $('#chatsList');
   pinned.textContent = ''; chats.textContent = '';
   const shownPinned = state.showAllPinned ? state.pinned : state.pinned.slice(0, 3);
@@ -147,6 +252,7 @@ function updateSend() {
   const blocked = state.pending || (state.chat?.awaitingReply ?? false);
   $('#sendButton').hidden = !text || state.pending;
   $('#sendButton').disabled = blocked;
+  $('#micButton').hidden = !!text || state.pending;
 }
 
 // ---------- data ----------
@@ -164,15 +270,19 @@ async function openChat(id) {
   state.chat = r.chat;
   state.pending = r.chat.pending;
   state.error = r.chat.error ?? (r.chat.awaitingReply ? 'no_reply' : null);
-  render();
+  state.picker = null;
+  showView('home');
+  render({ forceBottom: true });
   $('#composerInput').focus();
 }
 ERRORS.no_reply = 'Griffin hasn’t answered this message yet.';
 
 function newChat() {
   // A New chat exists only here until its first message is sent: nothing is saved for it.
-  state.chatId = null; state.chat = null; state.pending = false; state.error = null;
+  state.chatId = null; state.chat = null; state.pending = false; state.error = null; state.picker = null;
   $('#composerInput').value = '';
+  autosize();
+  showView('home');
   render();
   closeSidebar();
   $('#composerInput').focus();
@@ -193,7 +303,7 @@ async function send() {
   // The reply can finish before this answer arrives (a model that's down fails fast): apply it now.
   const early = finished.get(r.chatId);
   if (early) applyEvent(early);
-  render();
+  render({ forceBottom: true });
   refreshLists();
 }
 
@@ -271,7 +381,6 @@ function openSidebar({ focusSearch = false } = {}) {
   body.classList.add('sidebar-open');
   $('#sidebar').setAttribute('aria-hidden', 'false');
   $('#sidebarToggle').setAttribute('aria-expanded', 'true');
-  $('#scrim').hidden = false;
   refreshLists();
   if (focusSearch) setTimeout(() => $('#searchInput').focus(), 60);
 }
@@ -279,7 +388,6 @@ function closeSidebar() {
   body.classList.remove('sidebar-open');
   $('#sidebar').setAttribute('aria-hidden', 'true');
   $('#sidebarToggle').setAttribute('aria-expanded', 'false');
-  $('#scrim').hidden = true;
 }
 
 // ---------- composer ----------
@@ -289,28 +397,72 @@ function autosize() {
   t.style.height = `${Math.min(t.scrollHeight, 180)}px`;
 }
 
+// ---------- views: Home, Workforce and the Virtual Monitor live in this one window ----------
+const invoke = window.__TAURI__?.core?.invoke;
+function openSettings() {
+  if (!invoke) { toast('Settings open from the Griffin app.'); return; }
+  invoke('open_griffin_settings').catch(() => toast('Couldn’t open Settings.'));
+}
+function showView(view) {
+  if (state.view === view) return;
+  state.view = view;
+  if (view === 'workforce') workforce.show(); else workforce.hide();
+  render();
+}
+function showWorkforce() { closeSidebar(); showView('workforce'); }
+function goHome() { closeSidebar(); showView('home'); }
+
+const workforce = mountWorkforce($('#workforce'), {
+  openMonitor: (computer) => monitor.open({ computer, origin: 'workforce' }),
+  openMenu: () => openSidebar(),
+  openSettings,
+});
+const monitor = mountMonitor($('#monitor'), {
+  getLists: () => ({ pinned: state.pinned, chats: state.chats }),
+  onClose: () => {},
+  openChat: (id) => openChat(id),
+  goHome,
+  goWorkforce: showWorkforce,
+  newChat: () => newChat(),
+  openSettings,
+  openSearch: () => openSidebar({ focusSearch: true }),
+});
+window.__griffinViews = { workforce, monitor };
+
 // ---------- wiring ----------
 renderShortcuts();
 $('#sidebarToggle').addEventListener('click', () => (body.classList.contains('sidebar-open') ? closeSidebar() : openSidebar()));
 $('#searchButton').addEventListener('click', () => openSidebar({ focusSearch: true }));
 $('#sidebarClose').addEventListener('click', closeSidebar);
 $('#scrim').addEventListener('click', closeSidebar);
-$('#navHome').addEventListener('click', newChat);
+$('#navHome').addEventListener('click', goHome);
+$('#navWorkforce').addEventListener('click', showWorkforce);
 $('#newChatButton').addEventListener('click', newChat);
+$('#monitorOpen').addEventListener('click', () => monitor.open({ computer: 'main', origin: 'home' }));
+$('#sidebarMonitor').addEventListener('click', () => { closeSidebar(); monitor.open({ computer: 'main', origin: state.view }); });
+$('#sidebarSettings').addEventListener('click', openSettings);
 $('#pinnedSeeAll').addEventListener('click', () => { state.showAllPinned = !state.showAllPinned; renderLists(); });
-$('#pinToggle').addEventListener('click', () => state.chat && setPinned(state.chat.id, !state.chat.pinned));
 $('#retryButton').addEventListener('click', retry);
 $('#stopButton').addEventListener('click', stop);
 $('#searchInput').addEventListener('input', runSearch);
+$('#messageList').addEventListener('scroll', updateJump, { passive: true });
+$('#jumpLatest').addEventListener('click', () => { const l = $('#messageList'); l.scrollTop = l.scrollHeight; updateJump(); });
 $('#composer').addEventListener('submit', (e) => { e.preventDefault(); send(); });
 $('#composerInput').addEventListener('input', () => { autosize(); updateSend(); });
 $('#composerInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.picker) { state.picker = null; renderMessages(); }
   if (e.key === 'Escape' && body.classList.contains('sidebar-open')) closeSidebar();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSidebar({ focusSearch: true }); }
 });
+document.addEventListener('click', (e) => {
+  if (state.picker && !e.target.closest('.reply-actions')) { state.picker = null; renderMessages(); }
+});
+// The window never scrolls (a focused field or a stray wheel can't shift it); only inner panels do.
+window.addEventListener('scroll', () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); });
+document.addEventListener('scroll', (e) => { if (e.target === document) { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } }, true);
 render();
 if (!app) { state.error = 'no_app'; render(); }
 else refreshLists();
