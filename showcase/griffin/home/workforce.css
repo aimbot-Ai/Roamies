@@ -7,8 +7,9 @@
 /* Neuron artwork: the bundled animated loops, alpha kept (no background, no frame). */
 .agent-av { flex: none; display: inline-grid; place-items: center; border-radius: 50%; overflow: visible; }
 .agent-av img { width: 100%; height: 100%; object-fit: contain; display: block; background: transparent; }
-.agent-av.speaker { color: #5ab8ff; filter: drop-shadow(0 0 6px rgba(70,170,255,.45)); }
-.agent-av.speaker svg { width: 100%; height: 100%; }
+/* Speaker: the draft's static 88×73 art, never upscaled past its own size (big inspector avatar stays at ≤ 88px wide). */
+.agent-av.speaker { border-radius: 0; }
+.agent-av.speaker img { max-width: 88px; max-height: 73px; margin: auto; }
 .agent-av.griffin { width: 30px; height: 30px; background: #032236; color: #a9dfff; }
 .agent-av.griffin svg { width: 22px; height: 22px; }
 

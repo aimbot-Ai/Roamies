@@ -7,7 +7,8 @@ import { STATUS_TEXT, subscribe, refresh, stop, active } from './workforce-feed.
 
 export const WORKER_ART = 'assets/neurons/worker-loop.webp';
 export const BROWSER_ART = 'assets/neurons/browser-loop.webp';
-const SPEAKER_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M12 2.5v5.2M12 16.3v5.2M2.5 12h5.2M16.3 12h5.2M5.3 5.3l3.7 3.7M15 15l3.7 3.7M5.3 18.7L9 15M15 9l3.7-3.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+// The draft's Speaker artwork (SpeakerChatReference artwork.Speaker): static 88×73 WebP, transparent background.
+export const SPEAKER_ART = 'assets/neurons/speaker.webp';
 
 const AGENTS = [
   { id: 'speaker', name: 'Speaker', kind: 'speaker' },
@@ -50,10 +51,9 @@ const NEW_ICON = '<path d="M13.5 4.5H6a1.5 1.5 0 00-1.5 1.5v12A1.5 1.5 0 006 19.
 const PENCIL_ICON = '<path d="M4 20l1-4L16.5 4.5a2 2 0 012.8 2.8L7.8 18.8z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/>';
 const CHEVRON = '<path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
 
-/** The animated Neuron artwork (or the Speaker glyph). One place, so every avatar uses the same bundled loops. */
+/** The Neuron artwork: the animated Worker/Browser loops and the Speaker's static art. One place for every avatar. */
 export function avatar(kind, size = 36, extra = '') {
-  if (kind === 'speaker') return h('span', { class: `agent-av speaker ${extra}`, style: `width:${size}px;height:${size}px`, html: SPEAKER_SVG });
-  const src = kind === 'browser' ? BROWSER_ART : WORKER_ART;
+  const src = kind === 'speaker' ? SPEAKER_ART : kind === 'browser' ? BROWSER_ART : WORKER_ART;
   return h('span', { class: `agent-av ${kind} ${extra}`, style: `width:${size}px;height:${size}px` },
     h('img', { src, alt: '', draggable: 'false', width: size, height: size, 'data-neuron-art': kind }));
 }

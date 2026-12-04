@@ -117,3 +117,62 @@ restyled.
 - Useful states: Home empty; drawer open (wait ~2 s for the footer's 1.35 s delay); pending Orb; reply + emoji picker;
   Workforce Speaker / Neuron / Browser Neuron; Output; Monitor Main / Browser / full screen / minimized / Take control.
 - Resize the window to 1672×800 for a like-for-like comparison with `screenshots/home-desktop.jpg`.
+
+## Pass 2 (N7.1) — Speaker artwork + clean app exit
+
+Brief: `PASS2.md`.
+
+### Speaker artwork
+
+- The draft's Speaker art (`artwork.Speaker` from `SpeakerChatReference`: static 88×73 WebP with alpha) is now
+  `showcase/griffin/assets/neurons/speaker.webp`, beside the Worker/Browser loops. `build.sh` copies all of
+  `showcase/griffin` into `dist/`, so it's embedded in `Griffin.exe` (checked: `dist/griffin/assets/neurons/speaker.webp`
+  and the asset path in the binary).
+- One constant (`SPEAKER_ART` in `home/workforce.js`) and the existing `avatar()` helper render every Speaker copy:
+  roster row (40 px), Workplace header pill (26 px), Group Chat sender avatars (30 px), inspector hero (72 px box,
+  ~72×60 drawn). `object-fit: contain`, transparent, no circle or box, never drawn larger than its native 88×73
+  (`.agent-av.speaker img` max size). Decorative copies keep `alt=""` (the name is always beside them).
+- Removed: the old sun/asterisk `SPEAKER_SVG` and its `.agent-av.speaker` colour/glow CSS. No other Speaker glyph
+  existed in `showcase/griffin/` (index.html, home.js/css, monitor.js checked; the monitor only shows Worker/Browser
+  computers). Logo, nav icons, Worker/Browser loops and `src-tauri/icons` untouched.
+
+### Exit bug — root cause and fix
+
+- **Root cause:** `main.rs`'s window-event handler intercepted the main (`workspace`) window's close —
+  `api.prevent_close(); window.hide()` — a leftover of Roamies' tray-app design. Closing Griffin (X / Alt+F4) only hid
+  it: `Griffin.exe` kept running (overlays and the tray keep the event loop alive), so the sidecar's stdin pipe never
+  closed and `roamies-node.exe` kept running too. Tray Quit called `app.exit(0)` directly, relying on the OS closing
+  the pipe and on nothing in the sidecar's process tree outliving it.
+- **Fix:** one quit path, `sidecar::quit_app` (`src-tauri/src/sidecar.rs`), used by the main window's close on Windows,
+  the tray menu's Quit and the sidecar's own `quit` message. It sets `QUITTING`, hides every window at once, stops the
+  voice helper and permission guide (and the Linux overlay host), records the sidecar's process tree, closes the
+  sidecar's stdin (sidekick.mjs then saves, stops agents/MCP and exits; this already existed), waits at most 3 s, then
+  ends whatever is left of that tree — and the sidecar itself if it didn't exit (watchdog) — and calls `app.exit(0)`.
+  The tree walk uses the Windows Tool Help API through a few `kernel32` FFI declarations (no new crate; `windows-sys`
+  isn't a direct dependency of the shell), matching pid **and** exe name so a reused pid is never killed. macOS/Linux
+  keep hide-on-close for the main window; their Quit goes through the same path.
+- Safety, sandbox, Core-only model calls and `emergencyStop` are unchanged. The Virtual Monitor's X still minimizes
+  the monitor; it's in-page, not a window, so it can't keep the process alive.
+
+### Verified
+
+- `npm test` (sidecar, `ROAMIES_DATA_DIR` unset): exit 0, all 111 test files, 122 node:test cases passed, 0 failed,
+  11 skipped (the Qwen live tests, still deferred). New: `test/sidecar-exit.test.mjs` — the real `sidekick.mjs`
+  (temp home/data dir) exits with code 0 shortly after its stdin closes.
+- `cargo test --release` (shell): 15 passed, including the new `sidecar::tree` test (a `cmd` → `ping` tree is found and
+  fully ended even after its root exits).
+- `./build.sh exe`: green (same pre-existing `unused_mut` warning); `Griffin.exe` rebuilt 2026-12-04 14:01.
+- Real `Griffin.exe` (temp data dir), main window closed with `WM_CLOSE` (what X sends), three runs: plain; Workforce
+  with Speaker selected; Workforce + Virtual Monitor opened then minimized. Each time all 12 processes of the tree
+  (Griffin, roamies-node, its conhost, 9 WebView2) were gone within 0.4–1.0 s; no `Griffin.exe` / `roamies-node.exe` left.
+- In the real window over CDP: 5 Speaker images (roster, header, 2 Group Chat, inspector), all
+  `assets/neurons/speaker.webp`, loaded at 88×73; no old SVG left. Screenshot: `verify-pass2/workforce-speaker.png`.
+
+### Not verified
+
+- Tray menu Quit and the sidecar's `quit` message weren't clicked live (they call the same `quit_app` as the window
+  close). Alt+F4 wasn't sent separately (it becomes the same `WM_CLOSE`).
+- The 3 s watchdog kill path wasn't triggered live (the sidecar always exited on its own within ~0.4 s); the tree-kill
+  code it uses is covered by the Rust test.
+- Not tested with a Workforce task or voice helper actually running at close time.
+- A first launch with a fresh data dir also opens onboarding; closing the main window quits the whole app then too.

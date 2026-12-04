@@ -653,7 +653,7 @@ fn perm_guide(app: AppHandle, kind: Option<String>) {
     let _ = kind;
 }
 
-fn stop_perm_guide(app: &AppHandle) {
+pub(crate) fn stop_perm_guide(app: &AppHandle) {
     let old = app.state::<PermGuide>().0.lock().ok().and_then(|mut g| g.take());
     if let Some(mut c) = old {
         let _ = c.kill();
@@ -1379,7 +1379,7 @@ fn spawn_overlay_host(app: &AppHandle) -> tauri::Result<bool> {
 
 /// Stop the host on Quit or Exit, so it cannot outlive the app and leave a ghost overlay.
 #[cfg(target_os = "linux")]
-fn stop_overlay_host() {
+pub(crate) fn stop_overlay_host() {
     if let Some(mut stdin) = LINUX_OVERLAY.lock().unwrap().take() {
         let _ = writeln!(stdin, "{{\"type\":\"quit\"}}");
         let _ = stdin.flush();
@@ -2112,7 +2112,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         }
         // A drawing is on a window (or isn't any more): the voice helper reports clicks there that change the screen.
         Some("watch_clicks") => to_voice(app, &json!({ "cmd": "watch_clicks", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
-        Some("quit") => app.exit(0),
+        Some("quit") => sidecar::quit_app(app),
         Some("onboard") => {
             if let Some(m) = msg.get("msg") {
                 to_onboarding(app, m);
@@ -2262,8 +2262,15 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == WORKSPACE_LABEL {
                     api.prevent_close();
-                    let _ = window.hide();
-                    set_dock(window.app_handle(), ONBOARDING.load(Ordering::Relaxed));
+                    // Windows: closing Griffin's main window (X, Alt+F4) quits the whole app, sidecar and helpers
+                    // included. It used to hide to the tray here, which left Griffin.exe and roamies-node running.
+                    #[cfg(windows)]
+                    sidecar::quit_app(window.app_handle());
+                    #[cfg(not(windows))]
+                    {
+                        let _ = window.hide();
+                        set_dock(window.app_handle(), ONBOARDING.load(Ordering::Relaxed));
+                    }
                 }
             }
             // The desktop sphere is for working outside Griffin's own windows.
@@ -2282,7 +2289,7 @@ fn main() {
             }
         })
         .on_menu_event(|app, e| match e.id.as_ref() {
-            "quit" => app.exit(0),
+            "quit" => sidecar::quit_app(app),
             "open_griffin" => show_workspace(app),
             "restart" => spawn_sidecar(app),
             id => to_sidecar(app, &json!({ "type": "menu", "id": id })),
