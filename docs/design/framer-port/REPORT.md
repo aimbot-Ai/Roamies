@@ -380,3 +380,35 @@ Part E (`pass3/PASS3-PARTE-onboarding-companion.md`), a separate follow-up not s
   or sidecar logs; once the workspace window was also found minimized. Not reproduced on demand (a CDP disconnect or
   Playwright `browser.close()` doesn't do it). Other tooling on this machine was active at the time (the addendum and
   Part D/E briefs were being written into the checkout), which may be related; cause not determined.
+
+## Pass 3, Part E (N7.2c): onboarding companion
+
+Parts C (3D logo) and D (3D brain on onboarding) were **superseded** and are not shipped. Their code was withdrawn before commit. `git grep "griffin-logo|logo3d|speaker-brain" -- showcase` is empty, `dist/` has no `.glb`/`.obj`, and `brain.js` / `home-brain.js` are identical to `24bd247`. The logo GLB stays docs-only in `docs/design/framer-port/pass3/`.
+
+**What shipped:** an interactive Speaker neuron companion on the Welcome screen, built natively in `showcase/onboarding/companion.js` plus changes to `index.html`, `onboarding.css` and `onboarding.js`.
+- **Art:** the existing Worker loop (`griffin/assets/neurons/worker-loop.webp`, 276×276, 84 frames). It matches the LEFT character in Mike's clip (`pass3/pet-reference.mp4`).
+- **Still frame:** `worker-still.webp` (frame 0, 39 KB) is used when asleep or under reduced motion.
+- **Display size:** 160 CSS px at 1× (between 120 and 160 depending on DPR), never upscaled past the source, so it looks crisp, not soft.
+- **Behaviour:**
+  - damped-spring cursor follow (tilt up to ~14°, lean ~9 px);
+  - breathing;
+  - an eye-bridge sparkle (random and on wake);
+  - a soft blue halo;
+  - sleep after 25 s of no input, which dims it, pauses the loop for the still frame, shows "z z z" and hides the bubble; it wakes on pointer or key with a sparkle and a greeting;
+  - `prefers-reduced-motion` gives a static frame with no tilt or sparkle;
+  - the fallback is `speaker.webp` if the loop fails.
+- **Bubble copy:** existing onboarding `quip()` lines (e.g. "Hi there!"). **PLACEHOLDER idle lines** (not final copy): "I'm here when you're ready.", "Take your time.", "No rush. I'll wait right here."
+
+**Verification:** real `Griffin.exe` built 8:21 PM, temp data dir, CDP. Log: `verify-pass3/verify-pass3e-log.json`.
+- active: pointer upper-right gives tilt `rotateY 14.06° rotateX 12.12°` and the bubble "Hi there!" (`onboarding-companion-active.png`). PASS
+- idle: centred, idle line (`onboarding-companion-idle.png`). A natural sparkle fired (`onboarding-companion-sparkle.png`). PASS
+- asleep: with `?sleepAfter=20` for the test, it dims, shows z z z, hides the bubble and stops the rAF (`onboarding-companion-asleep.png`). PASS
+- wake on pointer move: sparkle and "Hi there!" (`onboarding-companion-wake.png`). PASS
+- reduced motion: no tilt, still frame (`onboarding-companion-reduced.png`, `onboarding-companion-reduced-asleep.png`). PASS
+- fallback `?noart=1` gives `speaker.webp` (`onboarding-companion-fallback.png`). PASS
+- Home brain unchanged: camera identical (`home-unchanged-pass3e.png`). PASS
+- Clean exit: closing the Welcome window leaves the main window running (expected); closing the main window ended Griffin.exe and roamies-node.exe in 0.27 s. PASS
+- Tests on the final tree: sidecar `npm test` exit 0 (all pass, Qwen 11 skipped); `cargo test --release` 15 passed.
+
+Note: Claude Code stopped at its 5-hour usage limit (resets 11:50 PM) after implementing and verifying Part E, before writing this section and committing. The tests, the clean-exit check, this report section and the commit were done by the orchestrator using the same build.
+

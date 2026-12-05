@@ -10,7 +10,19 @@
 <div class="drag" id="drag" aria-hidden="true"></div>
 <div class="shell">
   <aside class="stage" aria-hidden="true">
-    <img class="setup-logo" src="../griffin/assets/precision-ai-complete.png" alt="">
+    <!-- The companion (companion.js): the Worker Neuron as an interactive pet. The quip bubble below is its speech. -->
+    <div class="companion" id="companion">
+      <span class="cmp-halo"></span>
+      <div class="cmp-sleep">
+        <div class="cmp-tilt">
+          <img class="cmp-art" alt="" width="276" height="276" decoding="async" draggable="false">
+          <img class="cmp-still" src="../griffin/assets/neurons/worker-still.webp" alt="" width="276" height="276" draggable="false">
+          <span class="cmp-shine"></span>
+          <span class="cmp-spark"><i></i></span>
+        </div>
+      </div>
+      <span class="cmp-z"><i>z</i><i>z</i><i>z</i></span>
+    </div>
   </aside>
 
   <main class="panel">
@@ -254,6 +266,7 @@
 <script src="../roamies/people.js"></script>
 <script src="../roamies/10-dither.js"></script>
 <script src="../roamies/app-events.js"></script>
+<script src="companion.js"></script>
 <script src="onboarding.js"></script>
 </body>
 </html>

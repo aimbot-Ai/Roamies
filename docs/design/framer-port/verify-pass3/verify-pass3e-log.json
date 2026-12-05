@@ -1,0 +1,62 @@
+[
+ {
+  "step": "1 active",
+  "ok": true,
+  "what": "pointer (740,40): spring {\"x\":1.004,\"y\":-1.01}, transform \"translate(9.04px, -9.06px) rotateY(14.06deg) rotateX(12.12deg) scale(1.0199)\", bubble \"Hi there!\" on=true; size 160css@1x, window 780×540; onboarding-companion-active.png (137 KB)"
+ },
+ {
+  "step": "1 layout",
+  "ok": true,
+  "what": "companion box {\"l\":44,\"t\":228,\"w\":160} stays in the 248 px stage, clear of the controls (Next at x 663)"
+ },
+ {
+  "step": "2 idle",
+  "ok": true,
+  "what": "no input: state idle, spring {\"x\":0.001,\"y\":-0.001}, bubble \"I'm here when you're \"; onboarding-companion-idle.png (137 KB)"
+ },
+ {
+  "step": "2 sparkle",
+  "ok": true,
+  "what": "natural sparkle fired (count 1→2); class still on after the screenshot: true; onboarding-companion-sparkle.png (139 KB)"
+ },
+ {
+  "step": "3 asleep",
+  "ok": true,
+  "what": "asleep (16 s more wait, ?sleepAfter=20): bubble on=false, z z z opacity 1, halo 0.4, rAF loop running false, animated loop visible false, still frame visible true; onboarding-companion-asleep.png (124 KB)"
+ },
+ {
+  "step": "4 wake",
+  "ok": true,
+  "what": "pointer move → state active, sparkles 3→4 (class on at shot true), greeting \"Hi there!\", loop visible true; onboarding-companion-wake.png (135 KB)"
+ },
+ {
+  "step": "5 reduced",
+  "ok": true,
+  "what": "prefers-reduced-motion: reduce → no tilt (transform \"\", rAF false), still frame true, loop false, sparkle refused true; bubble \"Hi there!\"; onboarding-companion-reduced.png (134 KB)"
+ },
+ {
+  "step": "5 reduced asleep",
+  "ok": true,
+  "what": "forced sleep under reduced motion (__companion.sleep()): dimmed, static z z z 1, bubble false; onboarding-companion-reduced-asleep.png (125 KB)"
+ },
+ {
+  "step": "fallback",
+  "ok": true,
+  "what": "?noart=1: art speaker; onboarding-companion-fallback.png (129 KB)"
+ },
+ {
+  "step": "reset",
+  "ok": true,
+  "what": "back to the normal page: art loop, state active"
+ },
+ {
+  "step": "errors",
+  "ok": true,
+  "what": "page errors / failed requests: [\"500 http://tauri.localhost/onboarding/missing-companion-art.webp\"]"
+ },
+ {
+  "step": "7 home",
+  "ok": true,
+  "what": "Home brain ready true, camera {\"position\":[129.826,101.35,406.647],\"target\":[7.248,-4.884,-1.945],\"distance\":439.611,\"zoomRatio\":1,\"legacyZoom\":0.588,\"homeDistance\":439.611,\"labelLevel\":0,\"gliding\":false,\"zoomVelocity\":0}; home-unchanged-pass3e.png"
+ }
+]

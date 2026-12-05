@@ -454,7 +454,6 @@ body {
 }
 .shell { grid-template-columns: 248px 1fr; }
 .stage { display: grid; place-items: center; }
-.setup-logo { width: 200px; max-width: 82%; filter: drop-shadow(0 0 22px #0ecced63); }
 .panel { padding: 38px 28px 18px 10px; }
 .top { margin-bottom: 15px; }
 .progress li { border-radius: 999px; background: #162c45; }
@@ -462,7 +461,15 @@ body {
 .progress li[aria-current="step"] { box-shadow: 0 0 9px #0ecced85; }
 h1 { letter-spacing: -.025em; }
 .roamie, .quip-tail { display: none; }
-.quip { font: 500 13px/1.4 var(--mono); max-width: 198px; left: 124px !important; top: calc(50% + 149px) !important; text-align: center; }
+/* The quip is the companion's speech bubble: centred over it, its tail pointing down at it. */
+.quip {
+  font: 500 13px/1.4 var(--mono); max-width: 198px; text-align: center; --fill: #061a30;
+  left: 124px !important; top: calc(50% + var(--cmp-drop) - var(--cmp) / 2 - 12px) !important;
+}
+.quip::after {
+  content: ""; position: absolute; left: 50%; bottom: -5px; width: 9px; height: 9px;
+  background: var(--fill); border: solid var(--bc); border-width: 0 1px 1px 0; transform: translateX(-50%) rotate(45deg);
+}
 .access-summary { margin: 12px 0; display: grid; gap: 7px; }
 .access-summary div { display: grid; grid-template-columns: 108px 1fr; gap: 8px; }
 .access-summary dt { color: #72e6ff; font-weight: 600; }
@@ -473,3 +480,77 @@ h1 { letter-spacing: -.025em; }
 .setup-approval { margin-top: 8px; padding: 10px; overflow-wrap: anywhere; max-height: 140px; overflow-y: auto; }
 .setup-approval p { margin: 0 0 8px; }
 .trayicon { object-fit: contain; }
+
+/* ---------- the companion (companion.js): the Worker Neuron as a small interactive pet ----------
+   --cmp is set by companion.js: 120–160 px, never more than one source pixel per device pixel. */
+:root { --cmp: 150px; --cmp-drop: 38px; }
+.companion {
+  position: relative; width: var(--cmp); height: var(--cmp); margin-top: calc(var(--cmp-drop) * 2);
+  pointer-events: none; user-select: none; perspective: 520px;
+}
+.cmp-halo {
+  position: absolute; left: 50%; top: 50%; width: calc(var(--cmp) * 1.75); height: calc(var(--cmp) * 1.75);
+  transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(38, 128, 255, 0.34), rgba(18, 86, 214, 0.13) 58%, transparent);
+  transition: opacity 1.4s var(--ease);
+}
+.cmp-sleep, .cmp-tilt { position: absolute; inset: 0; }
+.cmp-tilt { transform-style: preserve-3d; will-change: transform; }
+.cmp-art, .cmp-still {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  filter: drop-shadow(0 0 9px rgba(60, 150, 255, 0.32));
+  transition: opacity .6s var(--ease), visibility 0s, filter 1.4s var(--ease);
+}
+.cmp-still { opacity: 0; visibility: hidden; }
+/* Asleep or reduced motion: the still first frame shows and the animated loop is hidden (so it stops painting). */
+.companion.still .cmp-still { opacity: 1; visibility: visible; }
+.companion.still .cmp-art { opacity: 0; visibility: hidden; transition: opacity .6s var(--ease), visibility 0s .6s, filter 1.4s var(--ease); }
+/* A soft highlight over the eyes that slides with the gaze. */
+.cmp-shine {
+  position: absolute; left: 39%; top: 41%; width: 23%; height: 20%; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(170, 226, 255, 0.2), transparent); mix-blend-mode: screen;
+}
+/* The sparkle: between and just above the eyes (art px ≈ 139, 131 of 276), a dot and a four-point glint. */
+.cmp-spark { position: absolute; left: 50.4%; top: 47.4%; width: 0; height: 0; }
+.cmp-spark i, .cmp-spark::before, .cmp-spark::after { position: absolute; left: 0; top: 0; opacity: 0; }
+.cmp-spark i {
+  width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 9%, rgba(170, 238, 255, 0.95) 20%, rgba(70, 180, 255, 0.35) 42%, transparent 66%);
+}
+.cmp-spark::before, .cmp-spark::after {
+  content: ""; width: 32px; height: 2px; margin: -1px 0 0 -16px; border-radius: 1px; --r: 0deg;
+  background: linear-gradient(90deg, transparent, rgba(200, 245, 255, 0.95), #fff, rgba(200, 245, 255, 0.95), transparent);
+}
+.cmp-spark::after { --r: 90deg; }
+.companion.sparkle .cmp-spark i { animation: cmp-dot .55s ease-out; }
+.companion.sparkle .cmp-spark::before, .companion.sparkle .cmp-spark::after { animation: cmp-glint .55s ease-out; }
+.companion.sparkle .cmp-halo { animation: cmp-flicker .55s ease-out; }
+@keyframes cmp-dot { 0% { opacity: 0; transform: scale(.2); } 30% { opacity: 1; transform: scale(1.15); } 100% { opacity: 0; transform: scale(.5); } }
+@keyframes cmp-glint {
+  0% { opacity: 0; transform: rotate(var(--r)) scale(.15); }
+  35% { opacity: 1; transform: rotate(calc(var(--r) + 20deg)) scale(1); }
+  100% { opacity: 0; transform: rotate(calc(var(--r) + 45deg)) scale(.3); }
+}
+@keyframes cmp-flicker { 35% { filter: brightness(1.55); } }
+/* Asleep: dimmer, a slower deeper breath (CSS, so the JS loop can stop), and a little "z z z" drifting up. */
+.companion.asleep .cmp-halo { opacity: .4; }
+.companion.asleep .cmp-art, .companion.asleep .cmp-still { filter: brightness(.6) saturate(.8) drop-shadow(0 0 6px rgba(60, 150, 255, 0.18)); }
+.companion.asleep .cmp-sleep { animation: cmp-breathe-slow 6s ease-in-out infinite; }
+@keyframes cmp-breathe-slow { 50% { transform: translateY(3px) scale(1.035, 1.03); } }
+.cmp-z { position: absolute; right: 4%; top: 8%; width: 40px; height: 40px; opacity: 0; transition: opacity .8s var(--ease); }
+.cmp-z i { position: absolute; left: 0; bottom: 0; font: 700 13px/1 var(--display); font-style: normal; color: #a8dcff; text-shadow: 0 0 6px rgba(120, 200, 255, 0.7); opacity: 0; }
+.companion.asleep .cmp-z { opacity: 1; }
+.companion.asleep .cmp-z i { animation: cmp-z 3s ease-in infinite; }
+.companion.asleep .cmp-z i:nth-child(2) { animation-delay: 1s; font-size: 15px; }
+.companion.asleep .cmp-z i:nth-child(3) { animation-delay: 2s; font-size: 17px; }
+@keyframes cmp-z { 0% { opacity: 0; transform: translate(0, 0) scale(.7); } 20% { opacity: .95; } 100% { opacity: 0; transform: translate(16px, -36px) scale(1.15); } }
+/* Fallback art (the loop didn't load): the small Speaker still or the flat logo, sized to fit, no sparkle. */
+.companion.cmp-fallback .cmp-art { inset: 14%; width: 72%; height: 72%; }
+.companion.cmp-fallback .cmp-spark, .companion.cmp-noart .cmp-art { display: none; }
+/* Reduced motion: no follow, breathing, float or sparkle; the still frame, a static glow and a static "z z z". */
+.companion.reduced .cmp-sleep, .companion.reduced .cmp-halo { animation: none; }
+.companion.reduced .cmp-spark { display: none; }
+.companion.reduced .cmp-z i { animation: none; opacity: .9; }
+.companion.reduced .cmp-z i:nth-child(2) { left: 9px; bottom: 9px; }
+.companion.reduced .cmp-z i:nth-child(3) { left: 19px; bottom: 19px; }
+@media (prefers-reduced-motion: reduce) { .cmp-art, .cmp-still, .cmp-halo, .cmp-z { transition: none; } }

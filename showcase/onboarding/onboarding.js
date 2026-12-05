@@ -63,13 +63,15 @@
     sidekick.appear(reduced.matches ? 'crt' : variant, HOME.x, y);
   }
 
-  // Short speech bubble above the head, typed out with the Sidekick's voice blips.
-  let quipText = '', quipShown = 0, quipUntil = 0;
-  function quip(text, secs = 2.4) {
-    quipText = text; quipShown = 0; quipUntil = clock + secs + text.length * 0.035;
+  // Short speech bubble, typed out with voice blips. On this layout it is the companion's bubble (companion.js):
+  // every line wakes it; it hushes the bubble when it falls asleep; quiet lines (its idle ones) make no sound.
+  let quipText = '', quipShown = 0, quipUntil = 0, quipQuiet = false, companion = null;
+  function quip(text, secs = 2.4, meta = {}) {
+    quipText = text; quipShown = 0; quipUntil = clock + secs + text.length * 0.035; quipQuiet = !!meta.quiet;
     quipEl.textContent = '';
     quipEl.classList.add('on');
-    sfx('pop');
+    if (!quipQuiet) sfx('pop');
+    companion?.said(meta);
   }
 
   let last = performance.now();
@@ -92,7 +94,7 @@
         const n = Math.floor(quipShown);
         if (n !== before) {
           quipEl.textContent = quipText.slice(0, n);
-          if (n % 3 === 0 && /\w/.test(quipText[n - 1])) sfx('blip', 0.9 + Math.random() * 0.3);
+          if (!quipQuiet && n % 3 === 0 && /\w/.test(quipText[n - 1])) sfx('blip', 0.9 + Math.random() * 0.3);
         }
       }
       if (clock > quipUntil) { quipEl.classList.remove('on'); if (clock > quipUntil + 0.3) quipText = ''; }
@@ -1357,6 +1359,28 @@
   $('setup-accept').addEventListener('click', () => answerApproval('yes'));
   $('setup-deny').addEventListener('click', () => answerApproval(null));
   $('setup-mode').addEventListener('change', () => { $('setup-mode-status').hidden = true; });
+  // ---------------------------------------------------------------- the companion's idle lines
+  // While nothing happens it repeats the current step's own line (existing copy), alternating with a neutral
+  // placeholder. PLACEHOLDER copy, not final: the IDLE_PLACEHOLDERS strings (listed in REPORT.md).
+  const IDLE_BY_STEP = {
+    brain: 'I need a good brain!', ai: 'Pick one you have',
+    voice: 'Should I talk out loud?', demo: 'Want to see?', keys: 'Your shortcuts', find: 'Setup complete!',
+  };
+  const IDLE_PLACEHOLDERS = ["I'm here when you're ready.", 'Take your time.', "No rush. I'll wait right here."];
+  let idleN = 0;
+  function idleLine() {
+    const name = STEPS[cur]?.name;
+    if (!name || name === 'chat' || !$('setup-approval').hidden) return null; // the chat step talks for itself
+    const own = IDLE_BY_STEP[name], n = idleN++;
+    if (!own) return IDLE_PLACEHOLDERS[n % IDLE_PLACEHOLDERS.length];
+    return n % 2 === 0 ? own : IDLE_PLACEHOLDERS[(n >> 1) % IDLE_PLACEHOLDERS.length];
+  }
+  companion = window.OnboardingCompanion?.({
+    say: (text, secs, meta) => quip(text, secs, meta),
+    hush: () => { quipUntil = Math.min(quipUntil, clock); },
+    idleLine,
+  }) ?? null;
+
   send({ type: 'ob_hello' });
   invoke('focus_guide').catch(() => {});
 
