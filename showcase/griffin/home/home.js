@@ -167,7 +167,7 @@ function replyActions(m, key) {
   return bar;
 }
 
-const atBottom = (list) => list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+const atBottom = (list) => list.scrollHeight - list.scrollTop - list.clientHeight < 80; // "near bottom": follow new messages
 function updateJump() {
   const list = $('#messageList');
   $('#jumpLatest').hidden = !state.chat || atBottom(list);
@@ -323,7 +323,9 @@ async function send() {
   // The reply can finish before this answer arrives (a model that's down fails fast): apply it now.
   const early = finished.get(r.chatId);
   if (early) applyEvent(early);
-  render({ forceBottom: true });
+  // Follows the new message only if the reader was near the bottom; someone reading older messages isn't moved
+  // (jump-to-latest shows instead). A new chat starts empty, so it always follows.
+  render();
   refreshLists();
 }
 

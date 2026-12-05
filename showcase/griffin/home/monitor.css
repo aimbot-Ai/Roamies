@@ -11,7 +11,7 @@
 .vm-left { display: flex; flex-direction: column; min-height: 0; border-radius: 14px; background: linear-gradient(180deg, #1c1c1c, #151515); border: 1px solid #222; }
 .vm-left-top { display: flex; align-items: center; gap: 6px; padding: 14px 10px 6px 12px; }
 .vm-search { flex: 1; cursor: pointer; font: 15px var(--sans); color: #9b9b9b; }
-.vm-left-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px; scrollbar-width: thin; scrollbar-color: #2e2e2e transparent; }
+.vm-left-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px; }
 .vm-nav { display: flex; flex-direction: column; padding: 4px 0 6px; }
 .vm-nav .nav-item { height: 42px; font-size: 17px; }
 .vm-left h3 { margin: 12px 10px 4px; font-size: 14px; font-weight: 600; }
@@ -48,7 +48,7 @@
 
 /* right: Connections / Output / Terminal */
 .vm-right { display: flex; flex-direction: column; min-height: 0; border-radius: 14px; background: linear-gradient(180deg, #1c1c1c, #141414); border: 1px solid #222; }
-.vm-right-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 12px; scrollbar-width: thin; scrollbar-color: #2e2e2e transparent; }
+.vm-right-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 12px; }
 .vm-right-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .vm-right-head h2, .vm-h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .vm-h2 { margin-top: 16px; }

@@ -57,6 +57,11 @@ export function avatar(kind, size = 36, extra = '') {
     h('img', { src, alt: '', draggable: 'false', width: size, height: size, 'data-neuron-art': kind }));
 }
 
+function readJson(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v && typeof v === typeof fallback && Array.isArray(v) === Array.isArray(fallback) ? v : fallback; } catch { return fallback; }
+}
+const STAR = '<path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4.1-4 5.7-.8z" stroke="currentColor" stroke-width="1.5" fill="currentColor" stroke-linejoin="round"/>';
+const PIN = '<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" stroke="currentColor" stroke-width="1.5" fill="FILL" stroke-linejoin="round" stroke-linecap="round"/>';
 const time = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
 const base = (p) => String(p ?? '').split(/[\\/]/).pop();
 
@@ -123,9 +128,16 @@ export function mountWorkforce(root, { openMonitor, openMenu, openSettings, newC
   const st = {
     selected: 'speaker', tab: 'group', inspectorTab: 'activity', inspectorOpen: true, risk: 'High', filter: '', suggestedHidden: false,
     speakerName: localStorage.getItem('griffin.speakerName') || 'Speaker', renaming: false, feed: null, plusOpen: false,
+    // Roster pins (in the order they were pinned) and display names, in the same local store as the Speaker's name.
+    pins: readJson('griffin.workforcePins', []).filter((id) => AGENTS.some((a) => a.id === id && a.id !== 'speaker')),
+    names: readJson('griffin.workforceNames', {}), editing: null,
   };
   const agent = () => AGENTS.find((a) => a.id === st.selected);
-  const nameOf = (a) => (a.id === 'speaker' ? st.speakerName : a.name);
+  // Display names only: renaming never changes an agent's role, kind or access.
+  const nameOf = (a) => (a.id === 'speaker' ? st.speakerName : (typeof st.names[a.id] === 'string' && st.names[a.id]) || a.name);
+  const labelOf = (name) => { const a = AGENTS.find((x) => x.name === name); return a ? nameOf(a) : name; };
+  // Speaker first, always; then pinned rows in pin order; then the rest in their natural order.
+  const ordered = () => [AGENTS[0], ...st.pins.map((id) => AGENTS.find((a) => a.id === id)), ...AGENTS.slice(1).filter((a) => !st.pins.includes(a.id))];
   const computerOf = (a) => (a.kind === 'browser' ? a.id : 'main');
 
   // ---------- shell (built once; the parts below re-render in place) ----------
@@ -176,21 +188,56 @@ export function mountWorkforce(root, { openMonitor, openMenu, openSettings, newC
   // ---------- roster ----------
   function rosterStatus(a) {
     const t = st.feed?.task;
-    if (a.id === 'speaker') return t ? (STATUS_TEXT[t.status] ?? 'Working') : 'Pinned · permanent';
+    if (a.id === 'speaker') return t ? (STATUS_TEXT[t.status] ?? 'Working') : 'Priority · always first';
     if (a.id === REAL_WORKER && t) return personalLog(t, a.id).at(-1)?.text ?? 'Assigned';
     return a.kind === 'browser' ? 'Research only · no assignment' : 'No assignment';
   }
+  function savePins() { localStorage.setItem('griffin.workforcePins', JSON.stringify(st.pins)); }
+  function togglePin(id) {
+    st.pins = st.pins.includes(id) ? st.pins.filter((x) => x !== id) : [...st.pins, id];
+    savePins();
+    renderRoster();
+    rosterList.querySelector(`[data-pin="${id}"]`)?.focus();
+  }
+  function finishRename(id, value) {
+    if (st.editing !== id) return;
+    st.editing = null;
+    if (value != null) {
+      const v = value.trim().slice(0, 32);
+      const a = AGENTS.find((x) => x.id === id);
+      if (v && v !== a.name) st.names[id] = v; else delete st.names[id];
+      localStorage.setItem('griffin.workforceNames', JSON.stringify(st.names));
+    }
+    render();
+    rosterList.querySelector(`[data-edit="${id}"]`)?.focus();
+  }
   function renderRoster() {
     rosterList.textContent = '';
-    for (const a of AGENTS) {
+    for (const a of ordered()) {
       if (st.filter && !nameOf(a).toLowerCase().includes(st.filter)) continue;
       const live = st.feed?.task && !st.feed.task.final && (a.id === 'speaker' || a.id === REAL_WORKER);
-      const row = h('button', { type: 'button', class: `wp-agent${a.id === st.selected ? ' selected' : ''}${a.id === 'speaker' ? ' pinned' : ''}`, 'data-agent': a.id, 'aria-pressed': String(a.id === st.selected), onclick: () => select(a.id) },
+      const speaker = a.id === 'speaker';
+      const pinned = st.pins.includes(a.id);
+      const editing = st.editing === a.id;
+      const nameEl = editing
+        ? h('input', { class: 'wp-rename', value: nameOf(a), maxlength: '32', 'aria-label': `Rename ${a.name}`, 'data-testid': 'wp-rename',
+          onclick: (e) => e.stopPropagation(),
+          onkeydown: (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finishRename(a.id, e.target.value); } if (e.key === 'Escape') { e.preventDefault(); finishRename(a.id, null); } },
+          onblur: (e) => finishRename(a.id, e.target.value) })
+        : h('span', { class: 'wp-agent-name' }, nameOf(a));
+      const row = h(editing ? 'div' : 'button', { type: editing ? null : 'button', class: `wp-agent${a.id === st.selected ? ' selected' : ''}`, 'data-agent': a.id, 'aria-pressed': editing ? null : String(a.id === st.selected), onclick: editing ? null : () => select(a.id) },
         avatar(a.kind, 40),
-        h('span', { class: 'wp-agent-text' }, h('span', { class: 'wp-agent-name' }, nameOf(a)), h('span', { class: 'wp-agent-sub' }, rosterStatus(a))),
-        a.id === 'speaker' ? icon('<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>', 14) : null,
+        h('span', { class: 'wp-agent-text' }, nameEl, h('span', { class: 'wp-agent-sub' }, rosterStatus(a))),
         live ? h('span', { class: 'live-dot', title: 'Working' }) : null);
-      rosterList.append(h('li', {}, row));
+      // The Speaker's star marks the priority agent: always first, not a toggle. Other rows: pin + rename.
+      const tools = speaker
+        ? h('span', { class: 'wp-star', role: 'img', 'aria-label': 'Priority agent · always first', title: 'Priority agent · always first', 'data-testid': 'wp-star', html: `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">${STAR}</svg>` })
+        : h('span', { class: 'wp-tools' },
+          h('button', { type: 'button', class: `wp-tool${pinned ? ' on' : ''}`, 'data-pin': a.id, 'aria-pressed': String(pinned), 'aria-label': `${pinned ? 'Unpin' : 'Pin'} ${nameOf(a)}`, title: pinned ? 'Unpin' : 'Pin',
+            onclick: (e) => { e.stopPropagation(); togglePin(a.id); }, html: `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">${PIN.replace('FILL', pinned ? 'currentColor' : 'none')}</svg>` }),
+          h('button', { type: 'button', class: 'wp-tool', 'data-edit': a.id, 'aria-label': `Rename ${nameOf(a)}`, title: 'Rename',
+            onclick: (e) => { e.stopPropagation(); st.editing = a.id; renderRoster(); const i = rosterList.querySelector('.wp-rename'); i?.focus(); i?.select(); }, html: `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">${PENCIL_ICON}</svg>` }));
+      rosterList.append(h('li', { class: `wp-row${pinned ? ' is-pinned' : ''}${speaker ? ' is-speaker' : ''}${editing ? ' is-editing' : ''}`, 'data-row': a.id }, row, tools));
     }
   }
 
@@ -215,8 +262,8 @@ export function mountWorkforce(root, { openMonitor, openMenu, openSettings, newC
     const av = kind === 'griffin' ? h('span', { class: 'agent-av griffin', html: '<svg viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="16.5" text-anchor="middle" font-size="12" font-family="Arial Black, sans-serif" fill="currentColor">G</text></svg>' }) : avatar(kind, 30);
     return h('div', { class: 'team-msg' }, av,
       h('div', { class: 'team-body' },
-        h('div', { class: 'team-from' }, m.from === 'Speaker' ? st.speakerName : m.from, live && m.at ? h('span', { class: 'team-time' }, time(m.at)) : null),
-        h('div', { class: 'team-bubble' }, h('span', { class: 'mention' }, `@${m.to === 'Speaker' ? st.speakerName : m.to}`), ' ', m.text),
+        h('div', { class: 'team-from' }, labelOf(m.from), live && m.at ? h('span', { class: 'team-time' }, time(m.at)) : null),
+        h('div', { class: 'team-bubble' }, h('span', { class: 'mention' }, `@${labelOf(m.to)}`), ' ', m.text),
         m.file ? h('div', { class: 'team-file' }, icon('<path d="M6 3.5h8l4 4V20.5H6z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>', 14), m.file) : null));
   }
   function renderContent() {

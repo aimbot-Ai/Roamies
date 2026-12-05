@@ -308,5 +308,75 @@ Screenshots in `verify-pass3/`, machine log `verify-pass3/verify-log.json`. Ever
   modes were only covered by the unit test.
 - A real end-to-end Workforce task during navigation (still needs the approval flow in `brain.html`).
 - Logo marks are simple approximations, not official artwork; the Thinking Orb is still the CSS rebuild.
-- `showcase/onboarding/assets/griffin-logo.glb` appeared in the working tree at 19:23 during testing, not written by this
-  pass; left uncommitted.
+- `showcase/onboarding/assets/griffin-logo.glb` appeared in the working tree at 19:23: it was the app copy prepared for
+  addendum Part C (see the N7.2a section below). Part C was later cancelled; the file was deleted and never committed.
+
+## Pass 3 addendum (N7.2a) — no scrollbars + smart auto-scroll, Workforce roster star/pins/rename
+
+Briefs: `pass3/PASS3-ADDENDUM-scrollbars.md` (added during the pass) and the UPDATE notes at the end of `PASS3.md`.
+**Done: Parts A and B.** **Part C (3D logo on onboarding) was cancelled**, then **Part D (3D brain on onboarding) was
+cancelled too** (PASS3.md UPDATE 2/3). Both were built and checked in the real app before the cancellations arrived,
+then withdrawn: none of that code is committed, and onboarding, `brain/brain.js` and `home/home-brain.js` are
+byte-for-byte as at `24bd247`. The logo GLB is docs-only (`pass3/griffin-logo.glb`); it isn't in `showcase/`, in
+`dist/` or next to `Griffin.exe`, and `git grep griffin-logo -- showcase` finds nothing. The onboarding item continues as
+Part E (`pass3/PASS3-PARTE-onboarding-companion.md`), a separate follow-up not started here.
+
+### What changed
+
+- **Part A** (`home.css`, `monitor.css`, `workforce.css`, `side-panels.css`, `home.js`): a global
+  `* { scrollbar-width: none; -ms-overflow-style: none }` + `*::-webkit-scrollbar { display: none; width: 0; height: 0 }`;
+  every `scrollbar-width: thin` / `scrollbar-color` / hover thumb rule removed. Scrolling still works (wheel, trackpad,
+  keys). Transcript "near bottom" is now 80 px. A reply, the Orb appearing or going, *and the user's own send* follow
+  only when the reader is near the bottom; someone reading older messages stays put and gets "Latest message".
+  Opening a chat lands on the newest message; Home restores the exact spot (Pass 3). `griffin/interface.css` (old
+  brain workspace page, not loaded in the Griffin window) still styles its thumb; not touched.
+- **Part B** (`workforce.js`, `workforce.css`): the Speaker is always first with a white **star** (`role="img"`,
+  "Priority agent · always first", not a control); subtitle "Priority · always first". Every other row has **pin** and
+  **pencil** buttons (shown on hover/keyboard focus, pin always shown while pinned; pin rightmost). Pinned rows sit under
+  the Speaker in pin order; unpinning returns a row to its natural slot. Pencil = inline rename (Enter saves, Esc
+  cancels, blur saves, 32 chars); empty or the default name resets. Display names only — roster, header, inspector,
+  Personal title and Group Chat sender/@mention labels; roles, kinds and access unchanged. Pin and pencil clicks never
+  select the row. Stored in `localStorage` `griffin.workforcePins` (array, pin order) / `griffin.workforceNames`
+  (id → name), beside `griffin.speakerName`. Row padding/gap and subtitle size tuned so unpinned subtitles no longer
+  truncate at the draft's rail width (20.84 %, min 204 px).
+
+### Verification (real Griffin.exe, temp data dirs, CDP 9333)
+
+- **A — no scrollbar:** long real chat (local Ollama), transcript overflow 685 px: `offsetWidth − clientWidth = 0`,
+  computed `scrollbar-width: none`, no thumb/track/gutter (`no-scrollbar-long-chat.png`, `-edge.png`). Every overflowing
+  scroll area in the drawer, Settings, Usage & storage, Connections, MCP form, Workforce (Activity/Terminal/Library) and
+  the Monitor: same result (`no-scrollbar-workforce.png`).
+- **A — scrolling:** wheel moved the transcript 685 → 285 (and earlier 685 → 185; PageUp 185 → 0). Scrolled up at 285:
+  after send 285, after the reply 285 while content grew 685 → 881, "Latest message" shown
+  (`scroll-kept-while-reading.png`). Back at the bottom: after send 1004/1004, after the reply 1077/1077 (followed).
+  The first run failed this check (sending yanked to the bottom); fixed in `send()` and re-run: pass.
+- **B — roster:** default order Speaker, Neuron 1–4, Browser 1–2 (`roster-default.png`); star click changed nothing;
+  pin Browser Neuron 2 then Neuron 3 → Speaker, Browser Neuron 2, Neuron 3, Neuron 1, 2, 4, Browser Neuron 1
+  (`roster-pinned.png`); unpin Neuron 3 → back between 2 and 4; rename Neuron 1 → "Research Lead" updated roster, header
+  and Group Chat; a second rename + Esc cancelled; row click selects (Personal tab); pin/pencil clicks don't. After
+  closing (WM_CLOSE) and relaunching the final build: order and "Research Lead" kept (`roster-after-restart.png`).
+- **Regression:** the full Pass 3 script re-run on the final build: 61/61 checks pass. Closing the main window ended
+  `Griffin.exe` and `roamies-node.exe` in ~1.5 s each time (closing the onboarding window alone leaves the app running,
+  as before).
+- Tests: `npm test` exit 0 (136 cases: 125 pass, 0 fail, 11 skipped Qwen); `cargo test --release` 15 passed;
+  `build.sh exe` green (`Griffin.exe` 2026-12-04 20:00:50; `dist/onboarding` identical to source).
+
+### Found, not fixed (needs a decision)
+
+- **The owner's WebView2 profile has a corrupted localStorage database.** On every launch the LevelDB log at
+  `%LOCALAPPDATA%\com.praxisinc.griffin\EBWebView\Default\Local Storage\leveldb 003.log` reports
+  "dropping ~3000 bytes; Corruption: checksum mismatch" and keeps appending to the damaged file, so **everything** saved
+  in localStorage is lost on restart in that profile — the new pins/names and the existing `griffin.speakerName`,
+  `griffin.chatMode` and `griffin.labelMode` alike. With a fresh profile (`WEBVIEW2_USER_DATA_FOLDER` = temp) the same
+  build keeps them across a WM_CLOSE restart, so it's the profile, not the code or the quit path. Fix: with Griffin
+  closed, delete that `leveldb` folder (its current contents are unreadable anyway). Not done here: it's the owner's
+  data. The test keys I wrote to that profile were removed afterwards.
+- Pinned Browser Neuron rows still ellipsize their subtitle slightly ("Research only · no assignm…"): the always-visible
+  pin needs ~36 px and the rail can't grow past the draft.
+
+### Unexplained
+
+- The app exited on its own twice during testing (19:16:12 and 19:45:33, ~16 s after a launch), with nothing in the app
+  or sidecar logs; once the workspace window was also found minimized. Not reproduced on demand (a CDP disconnect or
+  Playwright `browser.close()` doesn't do it). Other tooling on this machine was active at the time (the addendum and
+  Part D/E briefs were being written into the checkout), which may be related; cause not determined.

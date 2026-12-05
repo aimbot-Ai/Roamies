@@ -8,8 +8,7 @@ body.side-panel #sidebarSearchRow, body.side-panel #searchResults, body.side-pan
 .sp-head h2 { margin: 0; text-align: center; font-size: 16px; font-weight: 680; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-round { display: grid; place-items: center; width: 35px; height: 35px; padding: 0; border-radius: 50%; border: 1px solid #323232; background: #1b1b1b; color: #f3f3f3; cursor: pointer; }
 .sp-round:hover { background: #262626; }
-.sp-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 6px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
-.sp-scroll::-webkit-scrollbar { display: none; }
+.sp-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
 .sp-info { font-size: 12px; line-height: 1.4; padding: 10px; border-radius: 9px; background: #222; color: #ddd; }
 .sp-group { flex: none; border: 1px solid rgba(255,255,255,.085); border-radius: 13px; background: linear-gradient(145deg, #1d1d1d, #191919); overflow: hidden; display: flex; flex-direction: column; }
 .sp-pad { padding: 12px; gap: 4px; font-size: 13.5px; }

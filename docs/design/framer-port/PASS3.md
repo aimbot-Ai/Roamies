@@ -129,3 +129,9 @@ Mike added a requirement: **no visible scrollbars anywhere, auto-scroll to newes
 
 - Also Part C in the same addendum: onboarding/Welcome live 3D logo model (`pass3/griffin-logo.glb`).
 
+
+- UPDATE: Part C (3D logo) is CANCELLED by Mike and replaced by docs/design/framer-port/pass3/PASS3-PARTD-onboarding-speaker.md. Do not ship the logo GLB in the app.
+
+- UPDATE 2 (7:55 PM): Part D (3D brain on onboarding) is ALSO CANCELLED by Mike. Do NOT put the 3D brain on onboarding; revert any onboarding brain mount and any brain.js/home-brain.js changes made only for it (Home must stay unchanged). Keep the logo GLB out of the app (delete showcase/onboarding/assets/griffin-logo.glb and logo3d.js and their references; docs copy stays). Leave the onboarding hero as the original flat logo for now - a separate follow-up (Part E, interactive Speaker companion) will be briefed later. Finish and commit Parts A (scrollbars) and B (roster) with verification, then stop.
+
+- UPDATE 3 (8:00 PM): the onboarding item is now Part E: docs/design/framer-port/pass3/PASS3-PARTE-onboarding-companion.md (interactive Speaker neuron companion). It will run as its own follow-up; if you are still running, just finish/commit Parts A and B and stop.
