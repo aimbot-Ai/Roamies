@@ -5,6 +5,8 @@
 // Virtual Monitor (home/monitor.js) open inside this window. + and the mic are visual only ("Coming soon").
 import { mountWorkforce } from './workforce.js';
 import { mountMonitor } from './monitor.js';
+import { griffinFooter } from './footer.js';
+import { mountSidePanels } from './side-panels.js';
 const $ = (s) => document.querySelector(s);
 const app = window.griffinApp;
 const body = document.body;
@@ -59,10 +61,21 @@ const state = {
   view: 'home', // 'home' | 'workforce'
   picker: null, // the reply whose emoji picker is open
 };
+// Unsent composer text per chat (key: chat id, '' for a New chat not sent yet). Kept in this window's memory only, so a
+// draft survives Home / Workforce / Monitor / Settings and switching chats, and is never written anywhere.
+const drafts = new Map();
+const draftKey = () => state.chatId ?? '';
+function stashDraft() {
+  const v = $('#composerInput').value;
+  if (v) drafts.set(draftKey(), v); else drafts.delete(draftKey());
+}
+function restoreDraft() { $('#composerInput').value = drafts.get(draftKey()) ?? ''; autosize(); }
+// Where the transcript was when Home was left, so coming back lands on the same spot.
+let homeScroll = null;
 // Per-reply UI marks (reactions, thumbs-down), kept for this window only; never saved and never sent anywhere.
 const marks = new Map();
 const markOf = (key) => { if (!marks.has(key)) marks.set(key, { reactions: new Set(), down: false }); return marks.get(key); };
-window.__griffinHome = { get state() { return structuredClone(state); } };
+window.__griffinHome = { get state() { return structuredClone(state); }, get draft() { return $('#composerInput').value; }, get drafts() { return Object.fromEntries(drafts); } };
 
 function request(type, data = {}) {
   if (!app) return Promise.resolve({ errorCode: 'no_app' });
@@ -266,7 +279,9 @@ async function refreshLists() {
 async function openChat(id) {
   const r = await request('griffin_home_get', { chatId: id });
   if (r.errorCode) { state.error = r.errorCode; render(); return; }
+  stashDraft();
   state.chatId = id;
+  restoreDraft();
   state.chat = r.chat;
   state.pending = r.chat.pending;
   state.error = r.chat.error ?? (r.chat.awaitingReply ? 'no_reply' : null);
@@ -278,13 +293,18 @@ async function openChat(id) {
 ERRORS.no_reply = 'Griffin hasn’t answered this message yet.';
 
 function newChat() {
-  // A New chat exists only here until its first message is sent: nothing is saved for it.
+  // A New chat exists only here until its first message is sent: nothing is saved for it. The chat that was open stays
+  // in the store (Chats / Pinned), and its unsent draft is kept for when it's reopened.
+  stashDraft();
   state.chatId = null; state.chat = null; state.pending = false; state.error = null; state.picker = null;
+  drafts.delete('');
+  homeScroll = null;
   $('#composerInput').value = '';
   autosize();
+  closeSidebar();
+  if (monitor.isOpen) monitor.close();
   showView('home');
   render();
-  closeSidebar();
   $('#composerInput').focus();
 }
 
@@ -377,17 +397,25 @@ async function runSearch() {
 }
 
 // ---------- sidebar ----------
-function openSidebar({ focusSearch = false } = {}) {
+function openSidebar({ focusSearch = false, panel = null } = {}) {
+  clearTimeout(panelResetTimer);
+  if (panel) panels.open(panel); else if (!body.classList.contains('sidebar-open')) panels.reset();
   body.classList.add('sidebar-open');
   $('#sidebar').setAttribute('aria-hidden', 'false');
   $('#sidebarToggle').setAttribute('aria-expanded', 'true');
   refreshLists();
   if (focusSearch) setTimeout(() => $('#searchInput').focus(), 60);
 }
+let panelResetTimer = null;
 function closeSidebar() {
+  const was = body.classList.contains('sidebar-open');
   body.classList.remove('sidebar-open');
   $('#sidebar').setAttribute('aria-hidden', 'true');
   $('#sidebarToggle').setAttribute('aria-expanded', 'false');
+  // Like the draft's close(): the drawer comes back on its main view next time (after it has slid away).
+  clearTimeout(panelResetTimer);
+  if (was) panelResetTimer = setTimeout(() => { if (!body.classList.contains('sidebar-open')) panels.reset(); }, 900);
+  else panels.reset();
 }
 
 // ---------- composer ----------
@@ -399,23 +427,62 @@ function autosize() {
 
 // ---------- views: Home, Workforce and the Virtual Monitor live in this one window ----------
 const invoke = window.__TAURI__?.core?.invoke;
-function openSettings() {
+// The existing Settings window (every real setting): "More settings…" and the rows the app already backs open it.
+function openLegacySettings() {
   if (!invoke) { toast('Settings open from the Griffin app.'); return; }
   invoke('open_griffin_settings').catch(() => toast('Couldn’t open Settings.'));
 }
+// The footer's Settings: the in-drawer Settings view, over whichever surface is showing. Pressed again, back to the menu.
+function openSettings() {
+  const inSettings = body.classList.contains('sidebar-open') && ['settings', 'usage', 'unavailable'].includes(panels.view);
+  if (inSettings) { panels.reset(); return; }
+  openSidebar({ panel: 'settings' });
+}
+function openConnections() { openSidebar({ panel: 'connections' }); }
 function showView(view) {
   if (state.view === view) return;
+  const list = $('#messageList');
+  if (state.view === 'home') homeScroll = { chatId: state.chatId, top: list.scrollTop, bottom: atBottom(list) };
   state.view = view;
   if (view === 'workforce') workforce.show(); else workforce.hide();
   render();
+  // Back on Home: the same chat, at the same place in its transcript (or still following the newest message).
+  if (view === 'home' && homeScroll && homeScroll.chatId === state.chatId && state.chat) {
+    list.scrollTop = homeScroll.bottom ? list.scrollHeight : homeScroll.top;
+    updateJump();
+  }
 }
-function showWorkforce() { closeSidebar(); showView('workforce'); }
-function goHome() { closeSidebar(); showView('home'); }
+function showWorkforce() { closeSidebar(); if (monitor.isOpen) monitor.close(); showView('workforce'); }
+// Home: back to the current Griffin conversation (same chat, transcript and unsent draft), or the ordinary Home when
+// there's none. It never creates a chat, clears the composer, stops a Workforce task or ends a Monitor session.
+function goHome() { closeSidebar(); if (monitor.isOpen) monitor.close(); showView('home'); }
+function openMonitorFrom(origin) { closeSidebar(); monitor.open({ computer: 'main', origin }); }
+
+const panels = mountSidePanels($('#sidePanel'), {
+  request,
+  openLegacySettings,
+  openMonitor: () => openMonitorFrom(state.view),
+  onChange: (view) => {
+    body.classList.toggle('side-panel', !!view);
+    sidebarFooter.setActive(['settings', 'usage', 'unavailable'].includes(view) ? 'settings' : null);
+  },
+});
+const sidebarFooter = griffinFooter('sidebar', {
+  onNew: () => newChat(),
+  onHome: () => goHome(),
+  onMonitor: () => (monitor.isOpen ? closeSidebar() : openMonitorFrom(state.view)),
+  onSettings: () => openSettings(),
+});
+sidebarFooter.el.id = 'sidebarFoot';
+$('#sidebarFoot').replaceWith(sidebarFooter.el);
+window.__griffinPanels = panels;
 
 const workforce = mountWorkforce($('#workforce'), {
-  openMonitor: (computer) => monitor.open({ computer, origin: 'workforce' }),
+  openMonitor: (computer) => { closeSidebar(); monitor.open({ computer, origin: 'workforce' }); },
   openMenu: () => openSidebar(),
   openSettings,
+  newChat: () => newChat(),
+  goHome: () => goHome(),
 });
 const monitor = mountMonitor($('#monitor'), {
   getLists: () => ({ pinned: state.pinned, chats: state.chats }),
@@ -425,6 +492,7 @@ const monitor = mountMonitor($('#monitor'), {
   goWorkforce: showWorkforce,
   newChat: () => newChat(),
   openSettings,
+  openConnections,
   openSearch: () => openSidebar({ focusSearch: true }),
 });
 window.__griffinViews = { workforce, monitor };
@@ -437,10 +505,8 @@ $('#sidebarClose').addEventListener('click', closeSidebar);
 $('#scrim').addEventListener('click', closeSidebar);
 $('#navHome').addEventListener('click', goHome);
 $('#navWorkforce').addEventListener('click', showWorkforce);
-$('#newChatButton').addEventListener('click', newChat);
-$('#monitorOpen').addEventListener('click', () => monitor.open({ computer: 'main', origin: 'home' }));
-$('#sidebarMonitor').addEventListener('click', () => { closeSidebar(); monitor.open({ computer: 'main', origin: state.view }); });
-$('#sidebarSettings').addEventListener('click', openSettings);
+$('#navConnections').addEventListener('click', openConnections);
+$('#monitorOpen').addEventListener('click', () => openMonitorFrom('home'));
 $('#pinnedSeeAll').addEventListener('click', () => { state.showAllPinned = !state.showAllPinned; renderLists(); });
 $('#retryButton').addEventListener('click', retry);
 $('#stopButton').addEventListener('click', stop);

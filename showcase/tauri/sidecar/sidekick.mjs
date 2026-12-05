@@ -70,6 +70,7 @@ import { getEntitlements, resolveAccount } from './entitlements.mjs';
 import { readOwnerConfig } from './owner-file.mjs';
 import { noopUsageMeter, withUnlimitedAccounts } from './usage-meter.mjs';
 import { createProjectIpc } from './project-ipc.mjs';
+import { connectionsSnapshot } from './griffin-connections.mjs';
 import { createModeControl, createModeOptions, toolsFor } from './modes.mjs';
 import { createPlayback } from './playback.mjs';
 import { randomUUID as appTurnId } from 'node:crypto';
@@ -3407,6 +3408,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }).then(reply, () => reply({ errorCode: 'write_failed' }));
   }
   else if (onProjectRequest(m)) { /* answered there */ }
+  // Griffin's Connections page: read-only (the approval mode and the MCP connections already added; no secrets).
+  else if (m.type === 'griffin_connections_get' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
+    let result;
+    try { result = connectionsSnapshot(mcp.status(), config); } catch { result = { errorCode: 'store_unavailable' }; }
+    appEvents.send(m.source, { type: 'griffin_connections_get_result', requestId: m.requestId, ...result });
+  }
   else if (m.type === 'entitlements_get' && typeof m.source === 'string' && typeof m.requestId === 'string' && m.requestId.length <= 80) {
     appEvents.send(m.source, { type: 'entitlements_get_result', requestId: m.requestId, entitlements: getEntitlements(account), usage: usageMeter.windowStatus(account) });
   }

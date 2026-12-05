@@ -79,3 +79,7 @@
 .vm-min-card p { margin: 0; color: #a9acb1; }
 .vm-restore { height: 40px; padding: 0 20px; border-radius: 20px; border: 0; background: #fff; color: #000; font-weight: 600; cursor: pointer; }
 .vm-pip { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid #333; background: none; color: #8d8d8d; cursor: default; }
+
+/* Watching / Take control: truthful while no live session exists (Take control is labelled Preview and inert). */
+.vm-mode button[aria-disabled="true"] { color: #8d8d8d; cursor: default; }
+.vm-mode-note { align-self: center; margin: -4px 0 8px; color: #a9acb1; font-size: 12px; text-align: center; }

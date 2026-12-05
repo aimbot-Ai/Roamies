@@ -4,6 +4,7 @@
 // assistants: nothing here sends them messages. What's real comes from the task bridge (workforce-feed.js); everything
 // else is labelled Sample or Preview.
 import { STATUS_TEXT, subscribe, refresh, stop, active } from './workforce-feed.js';
+import { griffinFooter } from './footer.js';
 
 export const WORKER_ART = 'assets/neurons/worker-loop.webp';
 export const BROWSER_ART = 'assets/neurons/browser-loop.webp';
@@ -46,8 +47,6 @@ function h(tag, attrs = {}, ...kids) {
 }
 const icon = (paths, size = 18) => h('span', { class: 'ico', html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${paths}</svg>` });
 const MONITOR_ICON = '<rect x="3" y="4" width="18" height="12.5" rx="1.8" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
-const GEAR_ICON = '<circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M19.4 13.5a7.6 7.6 0 000-3l2-1.5-2-3.4-2.3.9a7.5 7.5 0 00-2.6-1.5L14 2.5h-4l-.5 2.5a7.5 7.5 0 00-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.6 7.6 0 000 3l-2 1.5 2 3.4 2.3-.9a7.5 7.5 0 002.6 1.5l.5 2.5h4l.5-2.5a7.5 7.5 0 002.6-1.5l2.3.9 2-3.4z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>';
-const NEW_ICON = '<path d="M13.5 4.5H6a1.5 1.5 0 00-1.5 1.5v12A1.5 1.5 0 006 19.5h12a1.5 1.5 0 001.5-1.5v-7.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><path d="M17.8 3.7a1.6 1.6 0 012.3 2.3l-7.4 7.4-3.1.8.8-3.1z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/>';
 const PENCIL_ICON = '<path d="M4 20l1-4L16.5 4.5a2 2 0 012.8 2.8L7.8 18.8z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/>';
 const CHEVRON = '<path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
 
@@ -120,7 +119,7 @@ function outputKind(status) {
   return 'handoff';
 }
 
-export function mountWorkforce(root, { openMonitor, openMenu, openSettings }) {
+export function mountWorkforce(root, { openMonitor, openMenu, openSettings, newChat, goHome }) {
   const st = {
     selected: 'speaker', tab: 'group', inspectorTab: 'activity', inspectorOpen: true, risk: 'High', filter: '', suggestedHidden: false,
     speakerName: localStorage.getItem('griffin.speakerName') || 'Speaker', renaming: false, feed: null, plusOpen: false,
@@ -137,12 +136,13 @@ export function mountWorkforce(root, { openMonitor, openMenu, openSettings }) {
       h('label', { class: 'search-box' }, icon('<circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="M15.5 15.5l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>', 18), railSearch),
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Open the Griffin menu', title: 'Menu', onclick: () => openMenu() }, icon('<path d="M4 6h16M10 12h10M4 18h16M7 9.5L4 12l3 2.5" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>', 22))),
     rosterList,
-    h('div', { class: 'rail-foot' },
-      h('div', { class: 'foot-cluster' },
-        h('button', { type: 'button', disabled: true, title: 'New · not wired yet', 'aria-label': 'New (not wired yet)' }, icon(NEW_ICON), 'New'),
-        h('button', { type: 'button', class: 'foot-icon', 'data-testid': 'monitor-open-workplace', 'aria-label': 'Open Virtual Monitor', title: 'Virtual Computer', onclick: () => openMonitor(computerOf(agent())) }, icon(MONITOR_ICON, 20)),
-        h('button', { type: 'button', class: 'foot-icon', 'aria-label': 'Settings', title: 'Settings', onclick: () => openSettings() }, icon(GEAR_ICON, 20))),
-      h('div', { class: 'avatar', 'aria-label': 'Owner' }, 'M')));
+    // The shared footer. Leaving Workforce (Home, New, Monitor) never stops a task or resets the selection.
+    griffinFooter('workplace', {
+      onNew: () => newChat(),
+      onHome: () => goHome(),
+      onMonitor: () => openMonitor(computerOf(agent())),
+      onSettings: () => openSettings(),
+    }).el);
 
   const headPill = h('div', { class: 'wp-head-pill', 'data-testid': 'wp-header' });
   const stopBtn = h('button', { type: 'button', class: 'wp-stop', 'data-testid': 'wp-stop', hidden: true, title: 'Emergency stop: ends the running task', onclick: async () => { stopBtn.disabled = true; await stop(); stopBtn.disabled = false; } }, icon('<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/>', 14), 'Stop');
@@ -287,7 +287,7 @@ export function mountWorkforce(root, { openMonitor, openMenu, openSettings }) {
         row('Language', 'Auto-detect'),
         h('div', { class: 'insp-sep' }),
         h('button', { type: 'button', class: 'insp-computer', 'data-testid': 'monitor-open-inspector', onclick: () => openMonitor(computerOf(a)), title: 'Open the Virtual Monitor' },
-          h('span', {}, h('strong', {}, a.kind === 'browser' ? `${a.name}’s computer` : 'Main Computer'), h('small', {}, 'Asleep · Preview')), icon(MONITOR_ICON, 20))].filter(Boolean));
+          h('span', {}, h('strong', {}, a.kind === 'browser' ? `${a.name}’s computer` : 'Main Computer'), h('small', {}, 'No live session · Preview')), icon(MONITOR_ICON, 20))].filter(Boolean));
     } else if (st.inspectorTab === 'terminal') {
       body.append(h('div', { class: 'term-head' }, 'Windows PowerShell · Read-only · Sample'),
         h('pre', { class: 'term' }, 'PS C:\\Griffin\\workspace> Get-ChildItem\n\n    Directory: C:\\Griffin\\workspace\n\nMode      LastWriteTime     Length Name\n----      -------------     ------ ----\n-a---     12/4/2026  1:52 AM  2048 notes.md\n\nPS C:\\Griffin\\workspace> _'));
@@ -309,15 +309,17 @@ export function mountWorkforce(root, { openMonitor, openMenu, openSettings }) {
 
   subscribe((f) => { st.feed = f; if (!root.hidden) render(); });
   let poll = null;
+  let shown = false;
   return {
-    /** Opening Workforce selects the pinned Speaker first. */
+    /** The first visit selects the pinned Speaker; coming back keeps the agent and tab that were selected. */
     show() {
       root.hidden = false;
-      select('speaker');
+      if (!shown) { shown = true; select('speaker'); } else render();
       refresh();
       clearInterval(poll);
       poll = setInterval(() => { if (!root.hidden && document.visibilityState === 'visible') refresh(); }, 4000);
     },
     hide() { root.hidden = true; clearInterval(poll); poll = null; },
+    get selection() { return { agent: st.selected, tab: st.tab, inspectorTab: st.inspectorTab }; },
   };
 }

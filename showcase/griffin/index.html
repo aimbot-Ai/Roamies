@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="home/home.css" />
   <link rel="stylesheet" href="home/workforce.css" />
   <link rel="stylesheet" href="home/monitor.css" />
+  <link rel="stylesheet" href="home/side-panels.css" />
   <script type="importmap">
     { "imports": {
         "three": "./vendor/three/build/three.module.js",
@@ -114,7 +115,7 @@
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M3.5 6.5a1 1 0 011-1h5l2 2.2h8a1 1 0 011 1V18a1 1 0 01-1 1h-15a1 1 0 01-1-1z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></svg>
           <span>Projects</span>
         </button>
-        <button class="nav-item" type="button" data-testid="nav-connections" aria-disabled="true" title="Connections · Coming soon">
+        <button class="nav-item" id="navConnections" type="button" data-testid="nav-connections">
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9 3.5h3.2v2.2a1.8 1.8 0 103.6 0V3.5H19a1.5 1.5 0 011.5 1.5v4.2h-2.2a1.8 1.8 0 100 3.6h2.2V19a1.5 1.5 0 01-1.5 1.5h-4v-2.2a1.8 1.8 0 10-3.6 0v2.2H5A1.5 1.5 0 013.5 19v-4.2h2.2a1.8 1.8 0 100-3.6H3.5V5A1.5 1.5 0 015 3.5z" fill="currentColor"/></svg>
           <span>Connections</span>
         </button>
@@ -133,21 +134,10 @@
         <ul id="chatsList" data-testid="chats-list"></ul>
       </section>
     </div>
-    <div id="sidebarFoot">
-      <div class="foot-cluster">
-        <button id="newChatButton" data-testid="new-chat" type="button">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M13.5 4.5H6a1.5 1.5 0 00-1.5 1.5v12A1.5 1.5 0 006 19.5h12a1.5 1.5 0 001.5-1.5v-7.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><path d="M17.8 3.7a1.6 1.6 0 012.3 2.3l-7.4 7.4-3.1.8.8-3.1z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>
-          <span>New</span>
-        </button>
-        <button id="sidebarMonitor" class="foot-icon" data-testid="monitor-open-sidebar" type="button" aria-label="Open Virtual Monitor" title="Virtual Monitor">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="1.8" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-        </button>
-        <button id="sidebarSettings" class="foot-icon" data-testid="open-settings" type="button" aria-label="Settings" title="Settings">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M19.4 13.5a7.6 7.6 0 000-3l2-1.5-2-3.4-2.3.9a7.5 7.5 0 00-2.6-1.5L14 2.5h-4l-.5 2.5a7.5 7.5 0 00-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.6 7.6 0 000 3l-2 1.5 2 3.4 2.3-.9a7.5 7.5 0 002.6 1.5l.5 2.5h4l.5-2.5a7.5 7.5 0 002.6-1.5l2.3.9 2-3.4z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-      <div class="avatar" data-testid="avatar" aria-label="Owner">M</div>
-    </div>
+    <!-- Settings, Usage & storage and Connections replace the drawer's content here (home/side-panels.js). -->
+    <div id="sidePanel" data-testid="side-panel" hidden></div>
+    <!-- The shared footer (home/footer.js): New · Home · Monitor · Settings, and the account circle. -->
+    <div id="sidebarFoot"></div>
   </aside>
 
   <script defer src="../roamies/app-events.js"></script>

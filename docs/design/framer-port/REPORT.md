@@ -176,3 +176,137 @@ Brief: `PASS2.md`.
   code it uses is covered by the Rust test.
 - Not tested with a Workforce task or voice helper actually running at close time.
 - A first launch with a fresh data dir also opens onboarding; closing the main window quits the whole app then too.
+
+## Pass 3 (N7.2) — Launcher handoff: shared footer, Usage & storage, Connections, monitor carry-forward
+
+Brief: `PASS3.md`; spec: `pass3/HANDOFF.md`. Checkout `C:\Users\amanu\G.R.I.F.F.I.N`, branch `griffin-phase-1`, from
+`84e3d0c`. Local commit only; nothing pushed or published.
+
+### What changed
+
+- **Shared footer** — `showcase/griffin/home/footer.js` (new): one renderer for the glossy bar **New · Home · Monitor ·
+  Settings** (GriffinGlassMenu glyphs, `1.45fr .85fr .85fr .85fr`) plus the separate "M" circle. Used by the Home drawer
+  (`#sidebarFoot`), the Workplace rail (`workforce.js`) and the Virtual Monitor rail (`monitor.js`); the three
+  hand-written copies are gone. Footer CSS in `home.css`.
+- **Home** (`home.js` `goHome`): closes the drawer and the monitor (if open) and shows the current chat as it was —
+  same `chatId`, transcript, scroll position and unsent draft — or ordinary Home when there is no chat. It never
+  creates a chat, clears the composer, stops a Workforce task or touches the selection.
+- **Drafts**: unsent composer text is kept in memory per chat id (`''` for an unsaved New chat); switching chats stashes
+  and restores it. No new persistence (nothing written to disk or localStorage).
+- **New** (`newChat`): stashes the open chat's draft, starts an empty unsaved chat, focuses the composer; the old chat
+  stays in the store and in Chats/Pinned. Only the footer New does this (composer + and agent + untouched). The
+  Workplace footer's New, previously disabled, now works.
+- **Workforce** (`workforce.js`): the Speaker is selected on the first visit only; afterwards the selected agent, tab and
+  inspector tab survive leaving and coming back. Inspector computer row now says "No live session · Preview" (was
+  "Asleep · Preview").
+- **In-drawer views** — `home/side-panels.js` + `side-panels.css` (new), mounted in `#sidePanel`; the drawer shell and
+  footer stay, Back/X are contextual, the drawer returns to its main view after it closes.
+  - **Settings** (footer gear; pressed again → menu): Customize Griffin + the three `sections` groups from
+    GriffinGlassMenu, plus "More settings…". Routing: Usage & credits → Usage & storage; Storage → the same screen
+    scrolled to Cloud storage; Virtual Computer → Virtual Monitor; Customize Griffin, Voice, Memory Vault, Safety &
+    permissions and More settings… → the existing Settings window (`open_griffin_settings`, marked "Opens Griffin
+    settings"); Notifications, Connected devices, Import memory, Security & Passcode, Data controls → an honest "Not
+    available yet" page.
+  - **Usage & storage**: Agentic usage limit (5-hour, Weekly, Resets) · Cloud storage (total meter, Documents, Images) ·
+    Usage resets (Full reset / Weekly + 5 hr) · Credits (remaining, Buy credits disabled). Three `.sp-fill` styles,
+    all `#1595f4`, tracks `#444`, groups `#1d1d1d`/r13. No Preview/Sample subtitle. Design figures only with `?demo=1`
+    in the page URL (the app never loads it).
+  - **Connections** (main nav item, now enabled; also the monitor rail's nav): landing per `Connections-Landing.png`
+    → Plugins (API plugins tab: six rows with logos and Coming soon, not clickable; + Add API disabled) / Custom MCPs
+    (MCPs tab: six rows → "<Provider> MCP" setup preview; + Add custom MCP → blank "Custom MCP" form). Form: Name,
+    STDIO | Streamable HTTP; STDIO = command, arguments, env Key/Value, passthrough names, working directory; HTTP =
+    server URL. Placeholders only, Save disabled, "Nothing is sent or saved."; values live in the view and are dropped
+    on Back. Catalog note: "A list for your own servers. It doesn't mean these companies offer an MCP."
+  - Logos: `showcase/griffin/assets/logos/*.svg` — simple hand-made marks shipped in the repo (no network).
+- **Sidecar** (`griffin-connections.mjs` new, `sidekick.mjs` +7 lines): read-only `griffin_connections_get` →
+  `{ permissions: {mode,label,detail}, trustAll, connections: [{name, remote, enabled, state, trust}] }` from the
+  existing config (`allowActions`, `skipAllow`, `mcpTrust*`) and `mcp.status()`. No addresses, commands, errors or
+  secrets leave the sidecar; nothing is changed. Test: `test/griffin-connections.test.mjs` (3 cases).
+- **Virtual Monitor** (`monitor.js`): Watching reads "Watching · Not connected", Take control reads "Take control ·
+  Preview" and is inert (`aria-disabled`, no state change); a line under it says "<computer> · No live session
+  connected. Nothing here is live or controlled." Terminal shows an honest empty state (the fake PowerShell prompt is
+  gone). Output shows real Workforce steps for the Main Computer, otherwise an empty state. A single `LIVE_SESSION`
+  constant (null) is where an authorised live session would plug in. Expand / restore / X-minimize unchanged.
+
+Not touched: Rust shell, `src-tauri/icons`, license/attribution, data-dir logic, bundle ids, `safety.mjs`, sandbox,
+Core-only model calls, `emergencyStop`, pass 2's quit path, the monitor's right-rail Connections panel,
+`qwen-live-validation` (still skipped). No new packages or crates.
+
+### Real vs mock vs unavailable
+
+| Item | State |
+| --- | --- |
+| Home / New / chat id / history / draft / scroll | Real (sidecar store + in-memory drafts) |
+| Workforce selection persistence | Real (in-memory) |
+| Settings rows → existing Settings window, Virtual Monitor, Usage & storage | Real routes |
+| Notifications, Connected devices, Import memory, Security & Passcode, Data controls | "Not available yet" |
+| 5-hour usage | From `entitlements_get`: the usage meter is a no-op (`enforced:false`, `limit:null`) → "— · Not tracked in this build" (owner accounts show "No limit") |
+| Weekly usage, resets, credits, cloud used, Documents/Images | Unavailable (no counter exists) → "—" + "Not available / Not tracked in this build" |
+| Cloud quota | `storageAllowanceBytes` is `null` for every tier → "Quota: not set for this account" (no 10 GB anywhere) |
+| Buy credits, Full reset | Inert |
+| Permissions value | Real, read-only: from General-page settings (`allowActions`/`skipAllow`): "Changes off" / "Ask before changes" / "Don't ask first". Click opens the existing Settings window |
+| Added list | Real, read-only: MCP servers already in `mcp.json` (empty → "No connections added") |
+| API plugins catalog, + Add API | Visual only, Coming soon / disabled |
+| MCP catalog + setup form | Visual only; no connect, run, network, storage |
+| Monitor desktops, Watching, Take control, Terminal | Preview / not connected / inert / empty |
+
+### Tests and build
+
+- `npm test` (sidecar, `ROAMIES_DATA_DIR` unset): exit 0 — 136 node:test cases, 125 pass, 0 fail, 11 skipped (the
+  deferred Qwen live tests); script-style suites all "passed".
+- `cargo test --release` (shell): 15 passed.
+- `./build.sh exe`: exit 0 (same pre-existing `unused_mut` warning); `Griffin.exe` rebuilt 2026-12-04 19:07:09;
+  `dist/griffin` carries the new modules and logos; the sidecar bundle contains `griffin_connections_get`.
+
+### Verification on the real Griffin.exe
+
+Temp data dir (`ROAMIES_DATA_DIR`), WebView2 CDP on 9333, Playwright `connectOverCDP`, real clicks. Window 1280×800.
+Screenshots in `verify-pass3/`, machine log `verify-pass3/verify-log.json`. Every row below was observed.
+
+1. Checkout/branch/HEAD as above; routes and state audited (see "What changed"); diff kept in git.
+2. **Pass.** Real chat (local Ollama, "precision-assistant") → typed draft "unsent draft for chat one" → Workforce →
+   Neuron 2 → Output (`03-…`) → footer Home: same chat id, 3/3 messages, same draft, view home (`04-…`; the second
+   reply was still pending and its Thinking Orb was still there; it resolved afterwards). Reopened Workforce: Neuron
+   2 / Output kept. Footer New (Workplace): chat id null, 0 messages, empty composer with focus; old chat still in
+   Chats (`05-…`); reopening it: same messages and its draft back. Scroll retest on a longer chat: transcript at 150 px
+   (max 487) → Workforce → Home → 150 px, jump-to-latest shown (`20-home-scroll-kept.png`).
+3. **Pass.** Gear → Settings in the drawer (`06-…`) → Usage & credits → "Usage & storage" (`07-…`): fills
+   `rgb(21,149,244)` ×3, sections in order, no Preview/Sample text, Buy credits disabled and click did nothing.
+   Back → Settings → Storage → same screen, Cloud storage in view (`08-…`; at 800 px the page only scrolls 7 px, so
+   "scrolled to Cloud storage" = scrolled to the end with Cloud storage visible). Only sidecar request:
+   `entitlements_get`; no non-local requests. Values shown: all unavailable (listed above).
+4. **Pass.** Connections landing (`09-…`): all mock copy present; Permissions "Changes off" (fresh data dir →
+   `allowActions` off); Added empty → "No connections added". Plugins → API plugins, six Coming soon rows (not
+   buttons), + Add API disabled, clicking a row did nothing (`10-…`). Back → Custom MCPs → MCPs (`11-…`) → GitHub →
+   "GitHub MCP", Name "GitHub", every other field empty (`12-…`). Streamable HTTP → fields name, url (`13-…`); STDIO →
+   command, args, env key/value, passthrough, cwd. Typed a command, clicked Save: disabled, nothing happened. Back →
+   catalog; + Add custom MCP → "Custom MCP", 7 fields blank (`14-…`); Back → landing; X → drawer main view. Only
+   sidecar request: `griffin_connections_get`. Non-local network: none (only the six local logo SVGs). Process count
+   4 → 4. Data-dir files changed: none. localStorage unchanged.
+5. **Pass.** Footer Monitor → Main Computer, dark Store desktop, badge "Preview · No live session connected", "Watching
+   · Not connected", "Take control · Preview" (inert after click) (`15-…`). Output: "No Workforce activity yet…";
+   Terminal: honest empty state. Browser Neuron 1 → silver Chrome (`16-…`). Expand: both rails gone (`17-…`);
+   restore: both back. X → minimized, monitor still open (`18-…`); Restore → normal. Monitor footer Home → same chat
+   and draft; reopened, monitor nav Workforce → Workforce with Neuron 2 kept; Workplace footer Monitor → Back →
+   Workforce.
+6. **Pass.** Brain loaded ("Loading neural map · 100%", stage visible) (`01-…`, `19-…`). Real send/reply: Orb after
+   32 ms, reply after 17.8 s, Orb removed on resolve (`02-…`); bubbles `rgb(5,172,236)` / `rgb(3,34,54)` with text
+   `rgb(169,223,255)`; reply action row present. Drawer search "owls" → 1 result; pin → Pinned, unpin → gone. Window
+   scroll 0,0,0,0 throughout.
+7. **Pass (second instance).** WM_CLOSE to the 1296×839 workspace window: `Griffin.exe`, `roamies-node.exe` and the
+   WebView2 children gone in 0.15 s. Note: `Process.CloseMainWindow()` picks the 1920×1079 desktop-overlay window on
+   this machine and does not quit (expected: that's not the main window).
+
+### Not verified / open
+
+- **An unexplained exit:** the first instance ended on its own at 19:16:12, right as the supplemental verification
+  script finished (no log line in the sidecar or app logs beyond a WebView2 window-class warning). Re-running the same
+  script against a fresh instance did not reproduce it, and neither a CDP disconnect nor Playwright `browser.close()`
+  ends the app. Cause not determined.
+- Opening the existing Settings window from the new rows wasn't clicked live (the call is the same
+  `open_griffin_settings` as before). No MCP server was configured, so a non-empty Added list and the other permission
+  modes were only covered by the unit test.
+- A real end-to-end Workforce task during navigation (still needs the approval flow in `brain.html`).
+- Logo marks are simple approximations, not official artwork; the Thinking Orb is still the CSS rebuild.
+- `showcase/onboarding/assets/griffin-logo.glb` appeared in the working tree at 19:23 during testing, not written by this
+  pass; left uncommitted.

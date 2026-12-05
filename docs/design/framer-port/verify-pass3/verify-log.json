@@ -1,0 +1,307 @@
+[
+ {
+  "step": "6",
+  "ok": true,
+  "what": "brain status: done|Loading neural map · 100%"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "home: 01-home-empty.png (390 KB)"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "Thinking Orb shown after 32 ms"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "real reply after 17.8 s"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "Orb removed after the reply resolved"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "bubbles {\"u\":\"rgb(5, 172, 236)\",\"a\":\"rgb(3, 34, 54)\",\"ai\":\"rgb(169, 223, 255)\"}"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "reply action row present"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "chat: 02-home-chat-reply.png (43 KB)"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "workforce Neuron 2 / Output: 03-workforce-neuron2-output.png (75 KB)"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "Home → same chat true (id 20261204-190728-cc13db), messages 3/3, draft \"unsent draft for chat one\", view home"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "transcript scroll kept: 0 → 0"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "after Home: 04-home-after-workforce.png (50 KB)"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "Workforce reopened: {\"agent\":\"neuron-2\",\"tab\":\"output\",\"inspectorTab\":\"activity\"}; header \"Neuron 2\""
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "New → chatId null, messages 0, draft \"\", focus composerInput"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "old chat still listed in Chats: 1"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "drawer after New: 05-drawer-after-new.png (19 KB)"
+ },
+ {
+  "step": "2",
+  "ok": true,
+  "what": "reopened old chat: 3 messages, draft \"unsent draft for chat one\""
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "Settings in the drawer: 06-settings.png (51 KB)"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "title \"Usage & storage\": 07-usage-storage.png (37 KB)"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "fills sp-fill five:rgb(21, 149, 244), sp-fill week:rgb(21, 149, 244), sp-fill cloud:rgb(21, 149, 244)"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "no Preview / Sample data text on the screen"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "section order 16 < 154 < 274 < 326"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "values: 5-hour \"—\", weekly \"—\", cloud \"— used\""
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "Buy credits disabled; clicking it does nothing"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "Back → Settings"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "Storage → same screen at Cloud storage (scrollTop 7, max 7, cloud at 227, visible true): 08-storage-shortcut.png (37 KB)"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "IPC during Settings/Usage: []"
+ },
+ {
+  "step": "3",
+  "ok": true,
+  "what": "non-local requests during Usage: []"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "landing: 09-connections-landing.png (29 KB)"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "Permissions value: \"Changes off\" (mode off); Added rows: 0"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "API plugins: Figma:Coming soon:DIV, Framer:Coming soon:DIV, GitHub:Coming soon:DIV, Gmail:Coming soon:DIV, Google Drive:Coming soon:DIV, Linear:Coming soon:DIV; + Add API disabled true: 10-catalog-api.png (26 KB)"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "clicking an API row does nothing"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "MCPs: 11-catalog-mcp.png (24 KB)"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "form GitHub MCP: name=GitHub command= args= envKey= envValue= passthrough= cwd=: 12-mcp-form-github-stdio.png (29 KB)"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "Streamable HTTP fields: name, url: 13-mcp-form-http.png (20 KB)"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "back to STDIO: name, command, args, envKey, envValue, passthrough, cwd"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "Save disabled; click does nothing"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "form Back → catalog"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "+ Add custom MCP → \"Custom MCP\", all 7 fields blank: 14-mcp-form-custom-blank.png (29 KB)"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "catalog Back → landing"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "landing X → main drawer view"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "IPC during Connections: []"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "non-local requests during Connections: [] (local: figma.svg, framer.svg, github.svg, gmail.svg, google-drive.svg, linear.svg, figma.svg, framer.svg, github.svg, gmail.svg, google-drive.svg, linear.svg, figma.svg, framer.svg, github.svg, gmail.svg, google-drive.svg, linear.svg, figma.svg, framer.svg, github.svg, gmail.svg, google-drive.svg, linear.svg)"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "process count before/after: 4 / 4"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "data-dir files changed during Connections: []"
+ },
+ {
+  "step": "4",
+  "ok": true,
+  "what": "localStorage unchanged"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "Monitor from footer: {\"open\":true,\"comp\":\"main\",\"desk\":\"dark\",\"badge\":\"Preview · No live session connected\",\"watch\":\"Watching · Not connected\",\"take\":\"Take control · Preview\",\"takeDis\":\"true\",\"note\":\"Main Computer · No live session connected. Nothing here is live or controlled.\"}: 15-monitor-main.png (221 KB)"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "Take control inert (state unchanged after click)"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "Output: \"OutputNo Workforce activity yet. Task steps on the Main Computer appear here.\" | Terminal: \"TerminalNo live session connected. A computer’s terminal output appears here when one is connected. You can’t type commands here.\""
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "Browser Neuron 1 → silver: 16-monitor-browser.png (238 KB)"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "expand: {\"s\":\"expanded\",\"l\":false,\"r\":false}: 17-monitor-expanded.png (279 KB)"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "restore: {\"s\":\"normal\",\"l\":true,\"r\":true}"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "X → minimized, monitor still open: {\"s\":\"minimized\",\"open\":true}: 18-monitor-minimized.png (17 KB)"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "Restore → normal"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "monitor Home → chat 20261204-190728-cc13db, draft \"unsent draft for chat one\""
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "monitor Workforce → Workforce, selection kept {\"agent\":\"neuron-2\",\"tab\":\"output\",\"inspectorTab\":\"activity\"}"
+ },
+ {
+  "step": "5",
+  "ok": true,
+  "what": "monitor Back → Workforce"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "sidebar search \"owls\": 1 result(s)"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "pin → Pinned (1), unpin → gone (0)"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "Home after New: {\"brain\":\"visible\",\"greet\":\"How Can I Help You?\",\"hero\":\"flex\"}: 19-home-new.png (390 KB)"
+ },
+ {
+  "step": "6",
+  "ok": true,
+  "what": "window scroll 0,0,0,0"
+ }
+]
