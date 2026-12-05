@@ -1,0 +1,61 @@
+body.live-voice-full #brainStage,
+body.live-voice-full #brainStatus,
+body.live-voice-full #hero,
+body.live-voice-full #chatError,
+body.live-voice-dock #hero { visibility: hidden; }
+body.live-voice-full #conversation { visibility: hidden; }
+body.live-voice-dock #brainStage,
+body.live-voice-dock #brainStatus { visibility: hidden; }
+
+#liveVoiceBack { position: absolute; top: 17px; left: 126px; }
+#liveVoiceStage { position: absolute; inset: 86px 12px calc(76px + var(--live-composer-height, 54px)); pointer-events: none; }
+.live-sphere {
+  --size: min(350px, 38vh, 68vw);
+  position: absolute; top: 51%; left: 50%; width: var(--size); aspect-ratio: 1;
+  transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid #68eeff;
+  background: radial-gradient(circle, #020316 62%, #081332 80%, #11698b 96%, #7decff);
+  box-shadow: inset 0 0 20px #00c8ff, inset 0 0 5px #d5fcff, 0 0 4px #00bfff, 0 0 18px #0074aa55;
+}
+.live-sphere::before {
+  content: ''; position: absolute; inset: -2px; border-radius: 50%;
+  background: radial-gradient(circle at 83% 12%, #fff 0, #8ff4ff 1%, transparent 5%);
+  animation: live-voice-orbit 8s linear infinite;
+}
+@keyframes live-voice-orbit { to { transform: rotate(360deg); } }
+#liveVoiceStage[data-phase="hearing"] .live-sphere::after {
+  content: ''; position: absolute; inset: -12px; border: 1px solid #42c9ee;
+  border-radius: 50%; opacity: .55; animation: live-voice-ring 1.5s ease-out infinite;
+  transform: scale(calc(1 + var(--voice-level, 0) * .09));
+}
+@keyframes live-voice-ring { to { inset: -28px; opacity: .06; } }
+.live-equator {
+  position: absolute; top: 50%; width: 100%; height: 2px;
+  background: #d5f4ff; box-shadow: 0 0 6px 2px #239aff, 0 0 17px 4px #025bf886;
+}
+.live-wave { position: absolute; inset: 25% 0; width: 100%; height: 50%; overflow: visible; opacity: 0; }
+#liveVoiceStage[data-phase="replying"] .live-wave { opacity: 1; }
+.live-wave path { transform-origin: center; filter: drop-shadow(0 0 6px #1ecbff); animation: live-voice-wave .83s ease-in-out infinite alternate; }
+.live-wave path + path { animation-duration: .52s; animation-direction: alternate-reverse; }
+@keyframes live-voice-wave { from { transform: scaleY(.14); } to { transform: scaleY(.95); } }
+.live-copy { position: absolute; bottom: 0; width: 100%; text-align: center; color: #a1b9c4; }
+#liveVoiceStatus { margin: 0; font-size: 15px; }
+#liveVoiceCaptions { font: clamp(22px, 3.4vh, 36px)/1.12 Georgia, serif; color: #fff; margin: 6px auto 0; max-width: 700px; }
+#liveVoiceSetup { margin-top: 6px; pointer-events: auto; }
+#liveVoiceDock { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; }
+#liveVoiceDock button { border-radius: 999px; }
+#liveVoiceDock .icon-btn { width: 42px; height: 42px; border: 1px solid #ffffff15; background: #191919; }
+#liveVoiceDock .icon-btn:not([aria-disabled]):hover { background: #2e2e2e; }
+#liveVoiceExpand {
+  width: clamp(84px, 15vw, 135px); height: 46px; margin: 0 4px; cursor: pointer;
+  border: 1px solid #8bcaff20;
+  background: radial-gradient(ellipse at 30% 120%, #d1eeff 3%, #619cfe80 34%, transparent 65%),
+              radial-gradient(ellipse at 94% 111%, #e0f5ff 3%, #4b8cf383 34%, transparent 66%), #050a16;
+}
+#liveVoiceDock:is([data-phase="hearing"], [data-phase="replying"]) #liveVoiceExpand { filter: brightness(1.32); }
+body.live-voice-dock #composer { bottom: 77px; }
+body.live-voice-dock #conversation { bottom: calc(148px + var(--live-draft-extra, 0px)); }
+body.live-voice-dock #chatError { bottom: calc(145px + var(--live-draft-extra, 0px)); }
+body.live-voice-dock.has-error #conversation { bottom: calc(197px + var(--live-draft-extra, 0px)); }
+@media (prefers-reduced-motion: reduce) {
+  .live-sphere::before, #liveVoiceStage[data-phase="hearing"] .live-sphere::after, .live-wave path { animation: none; transform: none; }
+}

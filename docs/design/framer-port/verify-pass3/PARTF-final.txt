@@ -1,0 +1,76 @@
+PM-25 Pass 3 Part F (N7.2d) - Live Voice
+griffin-phase-1, base 956c6b6
+
+Implementation
+One conversation-bound session drives the full-screen orb and the dock.
+Escape and Back minimize. The blue pill and the chat voice button expand.
+The dock X ends the session. The composer stays above the dock.
+Chat switching and New ask the user to end the active voice session first.
+The separate composer mic appends dictation to the unsent draft.
+
+Live paths
+Windows Parakeet supplies microphone level, voice detection and final text
+when the existing offline model and Voice control are enabled. Final voice
+turns use the normal Home send path and Core's local Ollama model. Replies
+use a locally installed WebView2 system voice. Speaking events drive
+Replying. Native word boundaries advance the real reply captions.
+
+Visual-only
+The reply waveform is a synthetic envelope during actual local TTS. The
+speech API does not expose playback levels. Attachment, camera and mic
+pause on the dock are inert, with unavailable labels. Reduced motion
+freezes the orb and wave animations.
+
+Verification method
+Real Griffin.exe from build.sh exe, Git Bash. Each launch used a temporary
+ROAMIES_DATA_DIR and temporary WebView2 profile, with loopback CDP at 9333.
+Screenshots below are in docs/design/framer-port/verify-pass3/.
+The external Playwright harness was verifyF.mjs in griffin-pass3-tools.
+
+Observed steps
+1. Home > Live Voice opened the orb and displayed "Enable voice under
+   Settings > Listening." Escape and X returned to unsaved Home, with no
+   chat ID and zero Recents. live-voice-from-home.png
+2. A real typed turn seeded one chat. Entered a two-line unsent draft,
+   then opened Live Voice beside the mic. Escape docked it. The blue pill
+   and the composer voice button expanded it. Back docked it, and X
+   removed the bar. Compared chat ID,
+   message content, draft, and Recents. Same chat, two messages and one
+   Recent throughout. Clicks on the three inert dock controls made no
+   changes. live-voice-from-chat.png, live-voice-docked-bar.png,
+   live-voice-ended.png
+2b. Injected a recognizer final event. The actual chat service saved one
+    user turn and one local model reply. Local system speech emitted one
+    start and native word boundaries. During dock and expand, speaking
+    stayed true, with no end or cancellation. The draft and chat ID
+    stayed the same. The store matched the four rendered messages.
+    The dock X cancelled the active speech.
+    live-voice-midreply-chat.png, live-voice-midreply-full.png
+3. The chat mic used the dedicated dictation path and stayed in chat.
+   Native input reported missing setup. An injected dictation result
+   appended to the draft without sending a message.
+4. The final build kept status and captions above the two-line draft.
+   Waiting and Hearing you came from injected recognizer events. Replying
+   and caption text came from the real local TTS and model reply.
+   live-voice-waiting.png, live-voice-hearing.png, live-voice-replying.png
+5. Emulated prefers-reduced-motion. Computed animation-name was none for
+   the rim highlight and hearing ring. live-voice-reduced-motion.png
+6. Home brain reached ready. A typed message got a real local reply
+   through the normal composer and chat store. WM_CLOSE targeted the
+   workspace window of the launched Griffin process. At the 1.5-second
+   check, zero Griffin.exe and zero roamies-node.exe processes remained.
+7. Sidecar: unset ROAMIES_DATA_DIR and npm test, exit 0. 136 node:test
+   cases, 125 passed, 0 failed, 11 skipped (deferred Qwen validation).
+   The script-style suites also passed.
+   Shell: cargo test --release, exit 0. 15 passed.
+   Git Bash build.sh exe: exit 0. Griffin.exe built at 2026-12-04 20:59:03
+   Eastern time. The existing unused_mut warning remains.
+   Windows voice helper: 30 release tests passed, including take ownership,
+   pause, resume and audio source release.
+
+Unverified
+Physical capture, actual ASR accuracy, and hardware mic release. The
+temporary app had no usable local Parakeet setup. The native helper test
+used its existing WAV fixture and checks source release and owner matching.
+CDP captures show the recognizer fixtures and real local playback. No
+audio-device loopback recording was used to measure playback continuity.

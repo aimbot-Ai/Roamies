@@ -412,3 +412,51 @@ Parts C (3D logo) and D (3D brain on onboarding) were **superseded** and are not
 
 Note: Claude Code stopped at its 5-hour usage limit (resets 11:50 PM) after implementing and verifying Part E, before writing this section and committing. The tests, the clean-exit check, this report section and the commit were done by the orchestrator using the same build.
 
+
+## Pass 3 Part F (N7.2d) — Live Voice
+
+Home's Live Voice shortcut and the adjacent chat waveform button open one conversation-bound session. The full-screen
+orb uses the existing Griffin header and composer. Escape and Back dock the same session above the lower edge, with the
+composer above the dock. The glowing pill expands it and the dock X ends it. Opening, docking, and expanding leave the
+current chat and unsent draft in place. A first typed or spoken turn from Home creates a chat through the normal send path.
+
+The Windows Parakeet helper routes microphone level, speech detection, and completed transcripts to the Griffin
+workspace. Live Voice sends a completed transcript through the existing Home chat service. The separate composer mic
+fills the draft with dictation. It was an inert placeholder before Part F. Voice input needs the existing local model
+and Voice control in Settings under Listening. A missing setup is shown in the orb with a link to Settings.
+
+Replies use an installed local system voice, through the same WebView2 speech synthesis API as Read aloud. Speech
+start and end drive Replying, and native word-boundary events drive captions from the reply text. The waveform uses
+a synthetic envelope during playback because this API provides no audio-level meter. The dock's attachment, camera,
+and microphone-pause controls are visual only and have unavailable labels. Reduced motion freezes the orb animations.
+
+The sidecar suite passed 125 of 136 cases with 11 deferred Qwen checks skipped. The shell release tests passed 15 of 15,
+and the Windows voice-helper release tests passed 30 of 30, including the microphone ownership and release check.
+
+### Verification
+
+Git Bash `build.sh exe` exited 0 and rebuilt Griffin.exe at 20:59:03 Eastern on 2026-12-04. The existing Rust
+`unused_mut` warning remains. The final binary was checked over loopback WebView2 CDP with temporary app data and a
+temporary browser profile. The first capture exposed overlap with a two-line draft. The full-screen layout now reserves space
+for the measured composer height. The final run confirmed that both the status and the live captions cleared the
+composer.
+
+1. The Home shortcut opened the orb and showed the real missing-input setup state. Opening and ending the session
+   left Home unsaved, with zero Recents. [Home entry](verify-pass3/live-voice-from-home.png)
+2. The chat waveform button opened Live Voice on the seeded chat. Escape and the Back button docked it. The glowing
+   pill and the composer voice button expanded it. The X removed the dock. The same chat ID, two messages, one Recent, and two-line unsent draft
+   survived the sequence. [Chat entry](verify-pass3/live-voice-from-chat.png), [Docked](verify-pass3/live-voice-docked-bar.png), [Ended](verify-pass3/live-voice-ended.png)
+3. The composer mic independently called the native recognition command and showed the missing-setup notice. An
+   injected recognizer result appended to the draft and sent zero messages.
+4. Waiting and Hearing you were captured with CDP-injected recognizer events. Reduced motion showed the hearing
+   state with both orb animations off. [Waiting](verify-pass3/live-voice-waiting.png), [Hearing](verify-pass3/live-voice-hearing.png), [Reduced motion](verify-pass3/live-voice-reduced-motion.png)
+5. A fixture transcript went through the real chat store and local Ollama model. An installed system voice played
+   the real reply and emitted caption boundaries. Playback remained active with one start and zero cancellations
+   through the switch to the dock and back. The store held one new user message and one new assistant message. The
+   draft survived, and X cancelled playback. [Replying](verify-pass3/live-voice-replying.png), [Mid-reply dock](verify-pass3/live-voice-midreply-chat.png), [Mid-reply full screen](verify-pass3/live-voice-midreply-full.png)
+6. The Home brain reached ready, and a typed chat turn got a real local-model reply. The main window closed normally
+   with zero Griffin.exe and roamies-node.exe processes at the 1.5-second WM_CLOSE check.
+
+The test profile had no usable Parakeet setup. The screenshots and mid-reply test use an external CDP harness for
+the recognizer portion only. Physical microphone capture, transcription quality and device-level release were
+unverified. The helper release test checks that the audio source closes and that other session IDs cannot stop it.

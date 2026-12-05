@@ -2,11 +2,12 @@
 // reply and error shown here comes from the sidecar; nothing is made up in the page: the Thinking Orb shows only while a
 // real reply is pending (no timer), and a failed or stopped reply leaves the user's message and invents nothing.
 // Visual layer from the Griffin Desktop Framer draft (docs/design/framer-port). Workforce (home/workforce.js) and the
-// Virtual Monitor (home/monitor.js) open inside this window. + and the mic are visual only ("Coming soon").
+// Virtual Monitor (home/monitor.js) open inside this window. The attachment control is visual only.
 import { mountWorkforce } from './workforce.js';
 import { mountMonitor } from './monitor.js';
 import { griffinFooter } from './footer.js';
 import { mountSidePanels } from './side-panels.js';
+import { LiveVoiceSession, localVoice } from './live-voice.js';
 const $ = (s) => document.querySelector(s);
 const app = window.griffinApp;
 const body = document.body;
@@ -34,7 +35,7 @@ const SHORTCUTS = [
   ['Music', '<path d="M9 18V6l10-2v12" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><ellipse cx="6.8" cy="18" rx="2.4" ry="1.9" fill="currentColor"/><ellipse cx="16.8" cy="16" rx="2.4" ry="1.9" fill="currentColor"/>'],
   ['Movies', '<rect x="3" y="9" width="18" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M3 9l1.2-4.2 16.3 2.2L21 9M7.5 5.4l1.6 3.4M12.4 6l1.6 3.2M17 6.6l1.4 2.4" stroke="currentColor" stroke-width="1.3" fill="none"/>'],
   ['Workforce', '<circle cx="12" cy="12" r="3.4" stroke="currentColor" stroke-width="1.4" fill="none"/><circle cx="10.8" cy="12" r=".7" fill="currentColor"/><circle cx="13.2" cy="12" r=".7" fill="currentColor"/><path d="M12 2.5v5.6M12 15.9v5.6M2.5 12h6.1M15.4 12h6.1M5.2 5.2l4.4 4.4M14.4 14.4l4.4 4.4M5.2 18.8l4.4-4.4M14.4 9.6l4.4-4.4M10.4 3.6L12 5l1.6-1.4M10.4 20.4L12 19l1.6 1.4M3.6 10.4L5 12l-1.4 1.6M20.4 10.4L19 12l1.4 1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/>', () => showWorkforce()],
-  ['Live Voice', '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'],
+  ['Live Voice', '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>', () => openLiveVoice()],
   ['Browser Research', '<circle cx="12" cy="12" r="7.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M4.5 12h15M12 4.5c2.6 2.4 2.6 12.6 0 15M12 4.5c-2.6 2.4-2.6 12.6 0 15M6 7.5h12M6 16.5h12" stroke="currentColor" stroke-width="1.2" fill="none"/><circle cx="12.5" cy="3.6" r="1.4" fill="#2fb4ff"/>'],
   ['Tools', '<circle cx="7.5" cy="7.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="16.5" cy="7.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="7.5" cy="16.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="16.5" cy="16.5" r="3.3" stroke="currentColor" stroke-width="1.5" fill="none"/>'],
 ];
@@ -124,12 +125,13 @@ async function copyText(text) {
 // Read aloud with a voice installed on this computer only (localService), never an online voice.
 function readAloud(text, button) {
   const synth = window.speechSynthesis;
+  if (voice.id != null) { toast('Read aloud is available after Live voice ends.'); return; }
   if (!synth) { toast('Read aloud isn’t available here.'); return; }
   if (synth.speaking) { synth.cancel(); button.setAttribute('aria-pressed', 'false'); return; }
-  const voice = synth.getVoices().find((v) => v.localService && v.lang?.startsWith('en')) ?? synth.getVoices().find((v) => v.localService);
-  if (!voice) { toast('No voice is installed on this computer.'); return; }
+  const installed = localVoice();
+  if (!installed) { toast('No voice is installed on this computer.'); return; }
   const u = new SpeechSynthesisUtterance(text);
-  u.voice = voice;
+  u.voice = installed;
   u.onend = u.onerror = () => button.setAttribute('aria-pressed', 'false');
   button.setAttribute('aria-pressed', 'true');
   synth.speak(u);
@@ -228,7 +230,6 @@ function render(opts) {
     $('#retryButton').hidden = !(state.chat?.awaitingReply || state.chat?.messages.at(-1)?.role === 'user');
   }
   $('#stopButton').hidden = !state.pending;
-  $('#micButton').hidden = state.pending || !!$('#composerInput').value.trim();
   updateSend();
   renderLists();
 }
@@ -262,10 +263,15 @@ function renderLists() {
 
 function updateSend() {
   const text = $('#composerInput').value.trim();
-  const blocked = state.pending || (state.chat?.awaitingReply ?? false);
+  const blocked = sending || state.pending || (state.chat?.awaitingReply ?? false);
   $('#sendButton').hidden = !text || state.pending;
   $('#sendButton').disabled = blocked;
-  $('#micButton').hidden = !!text || state.pending;
+  const mic = $('#micButton');
+  mic.hidden = state.pending;
+  mic.disabled = !!voice.utterance || voice.phase === 'thinking';
+  mic.title = mic.disabled ? 'Dictation is available after the reply' : 'Dictate';
+  mic.setAttribute('aria-pressed', String(voice.dictationId != null));
+  $('#liveVoiceOpen').hidden = voice.view === 'full' || (!state.chat && voice.view === 'closed');
 }
 
 // ---------- data ----------
@@ -277,8 +283,16 @@ async function refreshLists() {
 }
 
 async function openChat(id) {
+  if (sending) return;
+  if (voice.id != null) {
+    goHome();
+    if (id !== state.chatId) toast('End Live voice before switching chats.');
+    return;
+  }
+  voice.stopDictation();
   const r = await request('griffin_home_get', { chatId: id });
   if (r.errorCode) { state.error = r.errorCode; render(); return; }
+  if (sending || (voice.id != null && id !== state.chatId)) return;
   stashDraft();
   state.chatId = id;
   restoreDraft();
@@ -293,6 +307,13 @@ async function openChat(id) {
 ERRORS.no_reply = 'Griffin hasn’t answered this message yet.';
 
 function newChat() {
+  if (sending) return;
+  if (voice.id != null) {
+    goHome();
+    toast('End Live voice before starting a new chat.');
+    return;
+  }
+  voice.stopDictation();
   // A New chat exists only here until its first message is sent: nothing is saved for it. The chat that was open stays
   // in the store (Chats / Pinned), and its unsent draft is kept for when it's reopened.
   stashDraft();
@@ -308,33 +329,55 @@ function newChat() {
   $('#composerInput').focus();
 }
 
-async function send() {
+let sending = false;
+async function send(spoken) {
   const input = $('#composerInput');
-  const text = input.value.trim();
-  if (!text || state.pending || state.chat?.awaitingReply) return;
+  const draft = input.value;
+  const text = (spoken ?? draft).trim();
+  if (!text || sending || state.pending || state.chat?.awaitingReply) return;
+  sending = true;
+  voice.beginTurn();
+  voice.stopDictation();
+  updateSend();
   state.error = null;
   const r = await request('griffin_home_send', { chatId: state.chatId, text });
-  if (r.errorCode) { state.error = r.errorCode; render(); return; }
-  input.value = '';
-  autosize();
+  sending = false;
+  if (r.errorCode) {
+    state.error = r.errorCode;
+    if (voice.id != null) voice.update('paused', say(r.errorCode));
+    render();
+    return;
+  }
+  if (spoken == null && input.value === draft) {
+    input.value = '';
+    autosize();
+  }
   state.chatId = r.chatId;
   state.chat = r.chat;
+  if (voice.id != null) voice.chatId = r.chatId;
   state.pending = true;
-  // The reply can finish before this answer arrives (a model that's down fails fast): apply it now.
+  // The reply can finish before the send acknowledgment arrives.
   const early = finished.get(r.chatId);
   if (early) applyEvent(early);
-  // Follows the new message only if the reader was near the bottom; someone reading older messages isn't moved
-  // (jump-to-latest shows instead). A new chat starts empty, so it always follows.
   render();
   refreshLists();
 }
 
 async function retry() {
-  if (!state.chatId) return;
+  if (!state.chatId || sending || state.pending) return;
+  sending = true;
+  voice.beginTurn();
   state.error = null;
   const r = await request('griffin_home_retry', { chatId: state.chatId });
-  if (r.errorCode) { state.error = r.errorCode; render(); return; }
-  state.pending = true;
+  sending = false;
+  if (r.errorCode) {
+    state.error = r.errorCode;
+    if (voice.id != null) voice.update('paused', say(r.errorCode));
+  } else {
+    state.pending = true;
+    const early = finished.get(state.chatId);
+    if (early) applyEvent(early);
+  }
   render();
 }
 
@@ -359,16 +402,18 @@ function applyEvent(m) {
     state.pending = false; state.error = null;
     if (!state.chat.messages.some((x) => x.at === m.message.at && x.role === 'assistant')) state.chat.messages.push(m.message);
     state.chat.awaitingReply = false;
+    if (voice.chatId === m.chatId && voice.phase === 'thinking') voice.reply(voice.id, m.message);
   } else if (m.status === 'error') {
     state.pending = false;
     state.chat.awaitingReply = state.chat.messages.at(-1)?.role === 'user';
     state.error = m.errorCode;
+    if (voice.id != null && voice.chatId === m.chatId) voice.update('paused', say(m.errorCode));
   }
 }
 window.addEventListener('griffin-app-message', ({ detail: m }) => {
   if (m?.type !== 'griffin_home_event') return;
   if (m.status !== 'thinking') { finished.set(m.chatId, m); if (finished.size > 20) finished.delete(finished.keys().next().value); }
-  if (m.chatId === state.chatId && state.chat) {
+  if ((!sending || m.status === 'thinking') && m.chatId === state.chatId && state.chat) {
     applyEvent(m);
     render();
   }
@@ -425,6 +470,9 @@ function autosize() {
   const t = $('#composerInput');
   t.style.height = 'auto';
   t.style.height = `${Math.min(t.scrollHeight, 180)}px`;
+  const composerHeight = $('#composer').offsetHeight;
+  body.style.setProperty('--live-composer-height', `${Math.max(54, composerHeight)}px`);
+  body.style.setProperty('--live-draft-extra', `${Math.max(0, composerHeight - 54)}px`);
 }
 
 // ---------- views: Home, Workforce and the Virtual Monitor live in this one window ----------
@@ -443,6 +491,7 @@ function openSettings() {
 function openConnections() { openSidebar({ panel: 'connections' }); }
 function showView(view) {
   if (state.view === view) return;
+  if (view !== 'home') voice.minimize();
   const list = $('#messageList');
   if (state.view === 'home') homeScroll = { chatId: state.chatId, top: list.scrollTop, bottom: atBottom(list) };
   state.view = view;
@@ -457,8 +506,8 @@ function showView(view) {
 function showWorkforce() { closeSidebar(); if (monitor.isOpen) monitor.close(); showView('workforce'); }
 // Home: back to the current Griffin conversation (same chat, transcript and unsent draft), or the ordinary Home when
 // there's none. It never creates a chat, clears the composer, stops a Workforce task or ends a Monitor session.
-function goHome() { closeSidebar(); if (monitor.isOpen) monitor.close(); showView('home'); }
-function openMonitorFrom(origin) { closeSidebar(); monitor.open({ computer: 'main', origin }); }
+function goHome() { voice.minimize(); closeSidebar(); if (monitor.isOpen) monitor.close(); showView('home'); }
+function openMonitorFrom(origin) { voice.minimize(); closeSidebar(); monitor.open({ computer: 'main', origin }); }
 
 const panels = mountSidePanels($('#sidePanel'), {
   request,
@@ -499,8 +548,80 @@ const monitor = mountMonitor($('#monitor'), {
 });
 window.__griffinViews = { workforce, monitor };
 
+const VOICE_STATUS = {
+  starting: 'Opening microphone…',
+  waiting: 'Waiting',
+  hearing: 'Hearing you',
+  transcribing: 'Transcribing…',
+  thinking: 'Thinking…',
+  dictating: 'Dictating…',
+  replying: 'Replying',
+};
+function renderVoice() {
+  const full = voice.view === 'full';
+  const dock = voice.view === 'dock';
+  const changed = body.classList.contains('live-voice-full') !== full ||
+    body.classList.contains('live-voice-dock') !== dock;
+  const list = $('#messageList');
+  const follows = changed && (body.classList.contains('live-voice-full') ? voiceFollow : atBottom(list));
+  if (full && changed) voiceFollow = follows;
+  body.classList.toggle('live-voice-full', full);
+  body.classList.toggle('live-voice-dock', dock);
+  $('#conversation').inert = full;
+  $('#liveVoiceStage').hidden = !full;
+  $('#liveVoiceBack').hidden = !full;
+  $('#liveVoiceDock').hidden = !dock;
+  $('#liveVoiceSetup').hidden = voice.phase !== 'unavailable';
+  const status = voice.note || VOICE_STATUS[voice.phase] || '';
+  const expand = $('#liveVoiceExpand');
+  expand.title = status ? `Expand live voice · ${status}` : 'Expand live voice';
+  $('#liveVoiceStage').dataset.phase = voice.phase;
+  $('#liveVoiceDock').dataset.phase = voice.phase;
+  $('#liveVoiceStage').style.setProperty('--voice-level', voice.level);
+  if ($('#liveVoiceStatus').textContent !== status) $('#liveVoiceStatus').textContent = status;
+  const captions = $('#liveVoiceCaptions');
+  captions.textContent = voice.caption;
+  captions.hidden = !voice.caption;
+  updateSend();
+  if (changed) {
+    autosize();
+    if (follows) list.scrollTop = list.scrollHeight;
+    updateJump();
+  }
+}
+let voiceFollow = false;
+const voice = new LiveVoiceSession({
+  render: renderVoice,
+  conversation: () => ({ id: state.chatId, pending: state.pending || sending, awaiting: state.chat?.awaitingReply }),
+  submit: send,
+  dictate: (text) => {
+    const input = $('#composerInput');
+    const space = input.value && !/\s$/u.test(input.value) ? ' ' : '';
+    input.value = (input.value + space + text).slice(0, input.maxLength);
+    autosize();
+    input.focus();
+  },
+  notify: toast,
+});
+function openLiveVoice() {
+  closeSidebar();
+  voice.open();
+  $('#liveVoiceBack').focus();
+}
+function minimizeLiveVoice() {
+  closeSidebar();
+  voice.minimize();
+  $('#liveVoiceExpand').focus();
+}
+
 // ---------- wiring ----------
 renderShortcuts();
+$('#liveVoiceOpen').addEventListener('click', openLiveVoice);
+$('#liveVoiceExpand').addEventListener('click', openLiveVoice);
+$('#liveVoiceBack').addEventListener('click', minimizeLiveVoice);
+$('#liveVoiceEnd').addEventListener('click', () => { voice.end(); $('#composerInput').focus(); });
+$('#liveVoiceSetup').addEventListener('click', openLegacySettings);
+$('#micButton').addEventListener('click', () => voice.toggleDictation());
 $('#sidebarToggle').addEventListener('click', () => (body.classList.contains('sidebar-open') ? closeSidebar() : openSidebar()));
 $('#searchButton').addEventListener('click', () => openSidebar({ focusSearch: true }));
 $('#sidebarClose').addEventListener('click', closeSidebar);
@@ -521,6 +642,11 @@ $('#composerInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 document.addEventListener('keydown', (e) => {
+  if (voice.view === 'full' && (e.key === 'Escape' || e.key === 'BrowserBack' || (e.altKey && e.key === 'ArrowLeft'))) {
+    e.preventDefault();
+    minimizeLiveVoice();
+    return;
+  }
   if (e.key === 'Escape' && state.picker) { state.picker = null; renderMessages(); }
   if (e.key === 'Escape' && body.classList.contains('sidebar-open')) closeSidebar();
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSidebar({ focusSearch: true }); }

@@ -209,6 +209,7 @@ fn words(text: &str) -> String {
 
 struct Voice {
     phase: Phase,
+    workspace_take: Option<u32>,
     chord: u8,
     chord_at: f64,
     listen_at: f64,
@@ -268,6 +269,7 @@ impl Voice {
     fn new(engine: Option<Sender<Job>>, test_audio: Option<PathBuf>, tx: Sender<Ev>) -> Voice {
         Voice {
             phase: Phase::Idle,
+            workspace_take: None,
             chord: keys::mask(&["control".into(), "option".into()]).expect("default chord"),
             chord_at: 0.0,
             listen_at: 0.0,
@@ -314,6 +316,31 @@ impl Voice {
             tx,
             t0: Instant::now(),
         }
+    }
+
+    fn emit(&self, mut message: Value) {
+        if let Some(id) = self.workspace_take {
+            message["workspaceTake"] = json!(id);
+        }
+        emit(message);
+    }
+
+    fn workspace_listen(&mut self, id: u32) {
+        self.stop_wake();
+        if self.phase != Phase::Idle || self.workspace_take.is_some_and(|owner| owner != id) {
+            emit(json!({ "type": "error", "code": "busy", "workspaceTake": id }));
+            return;
+        }
+        self.workspace_take = Some(id);
+        let now = self.now();
+        self.arm(now);
+        if self.phase == Phase::Idle {
+            return; // Opening the microphone failed.
+        }
+        self.nothing_wait = 15.0;
+        self.needs_voice = true;
+        self.phase = Phase::HandsFree;
+        self.show_listening("workspace", now);
     }
 
     fn now(&self) -> f64 {
@@ -373,14 +400,14 @@ impl Voice {
 
         match self.phase {
             Phase::Idle => {
-                if chord && !prev && !self.blocked {
+                if self.workspace_take.is_none() && chord && !prev && !self.blocked {
                     self.arm(now);
-                } else if self.wake_allowed(now) {
+                } else if self.workspace_take.is_none() && self.wake_allowed(now) {
                     self.start_wake(now);
                 }
             }
             Phase::Wake => {
-                if chord && !prev && !self.blocked {
+                if self.workspace_take.is_none() && chord && !prev && !self.blocked {
                     self.stop_wake();
                     self.arm(now);
                 } else if !self.wake_on || self.wake_hold {
@@ -412,7 +439,7 @@ impl Voice {
             }
             Phase::HandsFree => {
                 // Pressing again switches to push-to-talk; letting go then sends.
-                if chord && !prev && !self.blocked {
+                if self.workspace_take.is_none() && chord && !prev && !self.blocked {
                     self.phase = Phase::Holding;
                     self.released_at = None;
                     return;
@@ -467,11 +494,11 @@ impl Voice {
         self.read_at = now;
         if self.engine.is_none() {
             let code = if self.engine_error.is_some() { "recognition" } else { "model_missing" };
-            emit(json!({ "type": "error", "code": code, "message": self.engine_error.clone().unwrap_or_default() }));
+            self.emit(json!({ "type": "error", "code": code, "message": self.engine_error.clone().unwrap_or_default() }));
             return self.cancel();
         }
         if !keys::mic_allowed() {
-            emit(json!({ "type": "error", "code": "permission", "what": "microphone" }));
+            self.emit(json!({ "type": "error", "code": "permission", "what": "microphone" }));
             return self.cancel();
         }
         if self.source.is_none() {
@@ -480,9 +507,9 @@ impl Voice {
                 return;
             }
         }
-        emit(json!({ "type": "state", "state": "listening", "mode": mode }));
+        self.emit(json!({ "type": "state", "state": "listening", "mode": mode }));
         if !self.best.is_empty() {
-            emit(json!({ "type": "partial", "text": self.best }));
+            self.emit(json!({ "type": "partial", "text": self.best }));
         }
     }
 
@@ -501,7 +528,7 @@ impl Voice {
     fn start_audio(&mut self) {
         if let Err(e) = self.open_audio() {
             log(&format!("audio: {} ({})", e.detail, e.reason));
-            emit(mic_error(&e));
+            self.emit(mic_error(&e));
             self.cancel();
         }
     }
@@ -532,9 +559,11 @@ impl Voice {
         let shown = self.phase != Phase::Armed;
         self.report_empty = shown;
         self.phase = Phase::Finishing;
-        self.ink.capture(self.now());
+        if self.workspace_take.is_none() {
+            self.ink.capture(self.now());
+        }
         if shown {
-            emit(json!({ "type": "state", "state": "processing" }));
+            self.emit(json!({ "type": "state", "state": "processing" }));
         }
         if self.source.is_none() {
             return self.finalize();
@@ -571,7 +600,7 @@ impl Voice {
             }
             self.best = text;
             if !matches!(self.phase, Phase::Idle | Phase::Armed) {
-                emit(json!({ "type": "partial", "text": self.best }));
+                self.emit(json!({ "type": "partial", "text": self.best }));
             }
         }
         if last && self.phase == Phase::Finishing {
@@ -606,7 +635,7 @@ impl Voice {
             return;
         }
         self.level_at = now;
-        emit(json!({ "type": "level", "v": (v * 100.0).round() / 100.0 }));
+        self.emit(json!({ "type": "level", "v": (v * 100.0).round() / 100.0, "speech": speech }));
     }
 
     fn finalize(&mut self) {
@@ -629,17 +658,17 @@ impl Voice {
                 msg["area"] = a;
                 log("sent what was said, with the circled area");
             }
-            emit(msg);
+            self.emit(msg);
         } else if let Some(f) = area.as_ref().and_then(|a| a["file"].as_str()) {
             // Circled something but said nothing: drop it quietly (no "I didn't hear you").
             let _ = std::fs::remove_file(f);
             log("nothing said, dropped the circled area");
             self.report_empty = false;
         }
-        emit(json!({ "type": "state", "state": "idle" }));
+        self.emit(json!({ "type": "state", "state": "idle" }));
         // Listened but got no words: say so instead of closing silently.
         if text.is_empty() && self.report_empty {
-            emit(json!({ "type": "error", "code": "nothing_heard", "spoke": self.voice_at > self.listen_at + 0.05 }));
+            self.emit(json!({ "type": "error", "code": "nothing_heard", "spoke": self.voice_at > self.listen_at + 0.05 }));
         }
         self.report_empty = false;
     }
@@ -657,7 +686,7 @@ impl Voice {
         self.woke = false;
         self.wake_cooldown_until = now + WAKE_COOLDOWN;
         self.ink.clear(now);
-        emit(json!({ "type": "state", "state": "idle", "cancelled": true }));
+        self.emit(json!({ "type": "state", "state": "idle", "cancelled": true }));
     }
 
     /// Start listening hands-free without a key press (after an area snap). Ends on a pause or a tap.
@@ -849,11 +878,24 @@ impl Voice {
         match ev {
             Ev::Cmd(msg) => match msg.get("cmd").and_then(Value::as_str) {
                 Some("cancel") => self.external_cancel(),
-                Some("listen") => {
+                Some("workspace_listen") => {
+                    if let Some(id) = msg["id"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+                        self.workspace_listen(id);
+                    }
+                }
+                Some(cmd @ ("workspace_stop" | "workspace_pause")) => {
+                    if self.workspace_take.is_some_and(|id| Some(u64::from(id)) == msg["id"].as_u64()) {
+                        self.cancel();
+                        if cmd == "workspace_stop" {
+                            self.workspace_take = None;
+                        }
+                    }
+                }
+                Some("listen") if self.workspace_take.is_none() => {
                     self.listen_now(msg.get("wait").and_then(Value::as_f64));
                     self.needs_voice = true;
                 }
-                Some("toggle") => self.toggle(),
+                Some("toggle") if self.workspace_take.is_none() => self.toggle(),
                 // The panel's mic picker: the list, and a pick (a name from it; none or "" is the default), used from the
                 // next time the mic opens.
                 Some("mics") => emit(audio::mics()),
@@ -887,7 +929,7 @@ impl Voice {
                     let now = self.now();
                     self.back_off_wake(now);
                 } else if matches!(self.phase, Phase::Armed | Phase::Holding | Phase::HandsFree) {
-                    emit(mic_error(&e));
+                    self.emit(mic_error(&e));
                     self.cancel();
                 }
             }
@@ -896,6 +938,10 @@ impl Voice {
             Ev::EngineFailed(e) => {
                 self.engine = None;
                 self.engine_error = Some(e);
+                if self.workspace_take.is_some() && self.phase != Phase::Idle {
+                    self.emit(json!({ "type": "error", "code": "recognition" }));
+                    self.cancel();
+                }
             }
         }
         false
@@ -1005,6 +1051,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_take_only_releases_for_its_owner() {
+        let (mut v, _jobs, wav) = voice();
+        v.workspace_listen(17);
+        assert_eq!(v.workspace_take, Some(17));
+        assert!(v.source.is_some());
+        v.handle(Ev::Cmd(json!({ "cmd": "workspace_stop", "id": 18 })));
+        assert!(v.source.is_some());
+
+        v.handle(Ev::Cmd(json!({ "cmd": "workspace_pause", "id": 17 })));
+        assert!(v.source.is_none());
+        assert_eq!(v.workspace_take, Some(17));
+        v.workspace_listen(17);
+        assert!(v.source.is_some());
+
+        v.handle(Ev::Cmd(json!({ "cmd": "workspace_stop", "id": 17 })));
+        assert!(v.source.is_none());
+        assert_eq!(v.workspace_take, None);
+        let _ = std::fs::remove_file(wav);
+    }
 
     // A Voice with a stand-in engine (the test reads its jobs) and a short WAV in place of the microphone.
     fn voice() -> (Voice, Receiver<Job>, PathBuf) {

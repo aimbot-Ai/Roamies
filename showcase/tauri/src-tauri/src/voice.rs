@@ -99,6 +99,7 @@ pub(crate) fn start_voice(app: &AppHandle) {
             ours
         };
         if ours {
+            to_workspace_voice(&app, &json!({ "type": "unavailable" }));
             to_sidecar(&app, &json!({ "type": "voice_state", "state": "idle" }));
             to_overlays(&app, &json!({ "kind": "voice", "type": "state", "state": "idle" }));
         }
@@ -117,16 +118,43 @@ pub(crate) fn stop_voice(app: &AppHandle) {
         let _ = c.kill();
         let _ = c.wait();
     }
+    to_workspace_voice(app, &json!({ "type": "unavailable" }));
     to_overlays(app, &json!({ "kind": "voice", "type": "state", "state": "idle" }));
     to_sidecar(app, &json!({ "type": "voice_state", "state": "idle" }));
 }
 
 pub(crate) fn to_voice(app: &AppHandle, msg: &Value) {
+    let _ = write_voice(app, msg);
+}
+
+fn write_voice(app: &AppHandle, msg: &Value) -> bool {
     if let Some(child) = app.state::<Voice>().0.lock().unwrap().as_mut() {
         if let Some(stdin) = child.stdin.as_mut() {
-            let _ = writeln!(stdin, "{msg}");
+            return writeln!(stdin, "{msg}").is_ok();
         }
     }
+    false
+}
+
+#[tauri::command]
+pub(crate) fn griffin_voice(app: AppHandle, window: WebviewWindow, id: u32, listen: bool, pause: Option<bool>) -> Result<(), &'static str> {
+    if window.label() != WORKSPACE_LABEL || !cfg!(windows) {
+        return Err("unavailable");
+    }
+    if listen && ONBOARDING.load(Ordering::Relaxed) {
+        return Err("setup_open");
+    }
+    let cmd = if listen {
+        "workspace_listen"
+    } else if pause == Some(true) {
+        "workspace_pause"
+    } else {
+        "workspace_stop"
+    };
+    if listen && app.state::<Voice>().0.lock().unwrap().is_none() {
+        return Err("setup_required");
+    }
+    write_voice(&app, &json!({ "cmd": cmd, "id": id })).then_some(()).ok_or("unavailable")
 }
 
 /// Tell the voice helper to drop a talk-chord press that turned out to be the show/hide shortcut.
@@ -258,7 +286,18 @@ pub(crate) fn set_esc(app: &AppHandle, label: &str, on: bool) {
     });
 }
 
+fn to_workspace_voice(app: &AppHandle, msg: &Value) {
+    if let Some(window) = app.get_webview_window(WORKSPACE_LABEL) {
+        let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('griffin-voice',{{detail:{msg}}}))"));
+    }
+}
+
 fn handle_voice(app: &AppHandle, msg: Value) {
+    // Workspace takes belong to the chat or draft. Never forward them to the desktop agent.
+    if msg.get("workspaceTake").is_some() {
+        to_workspace_voice(app, &msg);
+        return;
+    }
     let mut ui = msg.clone();
     ui["kind"] = json!("voice");
     if msg.get("type").and_then(Value::as_str) == Some("buddy") {
